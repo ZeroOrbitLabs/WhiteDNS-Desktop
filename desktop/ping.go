@@ -63,6 +63,7 @@ func (a *App) PingCloudflare() (model.CloudflarePingResult, error) {
 type runtimeProxyConfig struct {
 	Address  string
 	Protocol string
+	Mixed    bool
 	Auth     *proxy.Auth
 }
 
@@ -75,7 +76,7 @@ func (a *App) activeSOCKS5Proxy() (string, *proxy.Auth, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if cfg.Protocol == "http" {
+	if cfg.Protocol == "http" && !cfg.Mixed {
 		return "", nil, fmt.Errorf("active proxy is HTTP, not SOCKS")
 	}
 	return cfg.Address, cfg.Auth, nil
@@ -115,7 +116,7 @@ func (a *App) activeProxyConfig() (runtimeProxyConfig, error) {
 	if rawProtocol == "mixed" && auth != nil {
 		protocol = "http"
 	}
-	return runtimeProxyConfig{Address: proxyAddress, Protocol: protocol, Auth: auth}, nil
+	return runtimeProxyConfig{Address: proxyAddress, Protocol: protocol, Mixed: rawProtocol == "mixed", Auth: auth}, nil
 }
 
 func activeRuntimeIsV2Ray(state model.AppState, activeConnectionID string) bool {
