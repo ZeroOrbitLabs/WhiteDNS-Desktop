@@ -100,14 +100,20 @@ func (a *App) activeProxyConfig() (runtimeProxyConfig, error) {
 	if !v2rayActive && settings.SOCKS5Authentication {
 		auth = &proxy.Auth{User: settings.SOCKSUsername, Password: settings.SOCKSPassword}
 	}
-	protocol := normalizeRuntimeProxyProtocol(runtime.ProxyProtocol)
+	rawProtocol := strings.ToLower(strings.TrimSpace(runtime.ProxyProtocol))
+	if rawProtocol == "" && !v2rayActive {
+		rawProtocol = strings.ToLower(strings.TrimSpace(settings.SingBoxInboundType))
+	}
+	protocol := normalizeRuntimeProxyProtocol(rawProtocol)
 	if protocol == "" {
-		if !v2rayActive {
-			protocol = normalizeRuntimeProxyProtocol(settings.SingBoxInboundType)
-		}
-		if protocol == "" {
-			protocol = "socks"
-		}
+		protocol = "socks"
+	}
+	// Xray's mixed inbound accepts authenticated HTTP proxy requests, but its
+	// SOCKS side rejects the same credentials. Internal probes must use the
+	// HTTP side of a mixed inbound when authentication is enabled, otherwise
+	// the tunnel test reports 100% loss while real traffic works.
+	if rawProtocol == "mixed" && auth != nil {
+		protocol = "http"
 	}
 	return runtimeProxyConfig{Address: proxyAddress, Protocol: protocol, Auth: auth}, nil
 }

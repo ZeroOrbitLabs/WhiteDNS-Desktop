@@ -177,3 +177,24 @@ func TestCountryClientDoesNotFallBackToDirectWhenProxyFails(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveProxyConfigUsesHTTPForMixedInboundWithAuth(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	app.state.SettingsProfiles[1].SOCKS5Authentication = true
+	app.state.SettingsProfiles[1].SOCKSUsername = "user"
+	app.state.SettingsProfiles[1].SOCKSPassword = "pass"
+	app.state.Runtime = model.RuntimeStatus{
+		Status:             model.RuntimeConnected,
+		ActiveConnectionID: model.DefaultConnectionProfileID,
+		ListenIP:           "127.0.0.1",
+		ListenPort:         10886,
+		ProxyProtocol:      "mixed",
+	}
+	cfg, err := app.activeProxyConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Protocol != "http" {
+		t.Fatalf("mixed inbound with auth must probe via HTTP, got %q", cfg.Protocol)
+	}
+}

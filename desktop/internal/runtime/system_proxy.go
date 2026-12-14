@@ -42,6 +42,8 @@ type macOSSystemProxyGuard struct {
 	expectedHost string
 	expectedPort int
 	protocol     string
+	authUser     string
+	authPassword string
 	services     []string
 	snapshot     systemProxySnapshot
 }
@@ -80,7 +82,7 @@ var kdeSystemProxyKeys = []string{
 }
 
 func (m *Manager) prepareSystemProxyGuard(ctx context.Context, enabled bool, proxyProtocol string, listenIP string, listenPort int) (systemProxyGuard, error) {
-	guard, err := m.captureSystemProxyGuard(ctx, enabled, proxyProtocol, listenIP, listenPort)
+	guard, err := m.captureSystemProxyGuard(ctx, enabled, proxyProtocol, listenIP, listenPort, "", "")
 	if err != nil || guard == nil {
 		return guard, err
 	}
@@ -91,7 +93,7 @@ func (m *Manager) prepareSystemProxyGuard(ctx context.Context, enabled bool, pro
 	return guard, nil
 }
 
-func (m *Manager) captureSystemProxyGuard(ctx context.Context, enabled bool, proxyProtocol string, listenIP string, listenPort int) (systemProxyGuard, error) {
+func (m *Manager) captureSystemProxyGuard(ctx context.Context, enabled bool, proxyProtocol string, listenIP string, listenPort int, authUser string, authPassword string) (systemProxyGuard, error) {
 	if !enabled {
 		return nil, nil
 	}
@@ -108,7 +110,7 @@ func (m *Manager) captureSystemProxyGuard(ctx context.Context, enabled bool, pro
 			return nil, fmt.Errorf("Linux system proxy is enabled, but this desktop environment is unsupported or required tools are missing. Install gsettings for GNOME or kreadconfig/kwriteconfig for KDE, or disable system proxy: %w", err)
 		}
 	case "darwin":
-		guard, err = newMacOSSystemProxyGuard(ctx, m.options.SystemProxyRunner, listenIP, listenPort, proxyProtocol)
+		guard, err = newMacOSSystemProxyGuardWithAuth(ctx, m.options.SystemProxyRunner, listenIP, listenPort, proxyProtocol, authUser, authPassword)
 		if err != nil {
 			return nil, fmt.Errorf("macOS system proxy is enabled, but networksetup could not be used: %w", err)
 		}
@@ -203,7 +205,10 @@ func restoreSystemProxySnapshotFile(ctx context.Context, path string, platform s
 	case "linux":
 		return restoreLinuxSystemProxySnapshot(ctx, snapshot, defaultSystemProxyRunner(runner))
 	case "darwin":
-		return restoreMacOSSystemProxySnapshot(ctx, snapshot, defaultSystemProxyRunner(runner))
+		if runner == nil {
+			runner = newMacOSElevatingRunner(runSystemProxyCommand)
+		}
+		return restoreMacOSSystemProxySnapshot(ctx, snapshot, runner)
 	case "windows":
 		return restoreWindowsSystemProxySnapshot(ctx, snapshot, defaultSystemProxyRunner(runner))
 	default:
@@ -448,7 +453,13 @@ func restoreLinuxSystemProxySnapshot(ctx context.Context, snapshot systemProxySn
 }
 
 func newMacOSSystemProxyGuard(ctx context.Context, runner SystemProxyCommandRunner, listenIP string, listenPort int, protocol string) (systemProxyGuard, error) {
-	runner = defaultSystemProxyRunner(runner)
+	return newMacOSSystemProxyGuardWithAuth(ctx, runner, listenIP, listenPort, protocol, "", "")
+}
+
+func newMacOSSystemProxyGuardWithAuth(ctx context.Context, runner SystemProxyCommandRunner, listenIP string, listenPort int, protocol string, authUser string, authPassword string) (systemProxyGuard, error) {
+	if runner == nil {
+		runner = newMacOSElevatingRunner(runSystemProxyCommand)
+	}
 	servicesRaw, err := runner(ctx, "networksetup", "-listallnetworkservices")
 	if err != nil {
 		return nil, err
@@ -473,6 +484,8 @@ func newMacOSSystemProxyGuard(ctx context.Context, runner SystemProxyCommandRunn
 		expectedHost: normalizeSystemProxyHost(listenIP),
 		expectedPort: listenPort,
 		protocol:     normalizeSystemProxyProtocol(protocol),
+		authUser:     authUser,
+		authPassword: authPassword,
 		services:     services,
 		snapshot: systemProxySnapshot{
 			Platform: "darwin",
@@ -484,16 +497,25 @@ func newMacOSSystemProxyGuard(ctx context.Context, runner SystemProxyCommandRunn
 
 func (g *macOSSystemProxyGuard) Apply(ctx context.Context) error {
 	port := strconv.Itoa(g.expectedPort)
+	setArgs := func(command string, service string) []string {
+		args := []string{command, service, g.expectedHost, port}
+		if g.authUser != "" {
+			// Without credentials macOS apps present stale keychain entries
+			// and the proxy rejects them as invalid username/password.
+			args = append(args, "on", g.authUser, g.authPassword)
+		}
+		return args
+	}
 	for _, service := range g.services {
 		commands := [][]string{
-			{"-setwebproxy", service, g.expectedHost, port},
+			setArgs("-setwebproxy", service),
 			{"-setwebproxystate", service, "on"},
-			{"-setsecurewebproxy", service, g.expectedHost, port},
+			setArgs("-setsecurewebproxy", service),
 			{"-setsecurewebproxystate", service, "on"},
 		}
 		if g.protocol != "http" {
 			commands = append(commands,
-				[]string{"-setsocksfirewallproxy", service, g.expectedHost, port},
+				setArgs("-setsocksfirewallproxy", service),
 				[]string{"-setsocksfirewallproxystate", service, "on"},
 			)
 		}

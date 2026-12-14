@@ -397,7 +397,11 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 	}
 	if cfg.SetSystemProxy {
 		m.state(model.RuntimeConnecting, "Applying VPN settings")
-		guard, err := m.captureSystemProxyGuard(ctx, true, cfg.CoreProtocol, publicListenIP, publicListenPort)
+		authUser, authPassword := "", ""
+		if cfg.Settings.SOCKS5Authentication {
+			authUser, authPassword = cfg.Settings.SOCKSUsername, cfg.Settings.SOCKSPassword
+		}
+		guard, err := m.captureSystemProxyGuard(ctx, true, cfg.CoreProtocol, publicListenIP, publicListenPort, authUser, authPassword)
 		if err != nil {
 			_ = m.stopActive()
 			return err
