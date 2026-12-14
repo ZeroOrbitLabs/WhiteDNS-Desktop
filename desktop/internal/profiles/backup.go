@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"encoding/json"
+	"io"
 	"fmt"
 	"os"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"whitedns-desktop/internal/model"
 )
+
+const MaxBackupBytes int64 = 1 << 30 // 1 GiB sane cap for streamed import
 
 const (
 	desktopBackupSchema  = "whitedns.desktop.backup"
@@ -56,7 +59,8 @@ func (s *Store) ExportBackup(state model.AppState) (string, error) {
 		backup.State.ResolverProfiles[idx].ResolverFile = ""
 	}
 
-	raw, err := json.MarshalIndent(backup, "", "  ")
+	backup.State.Runtime = model.DefaultAppState().Runtime
+	raw, err := json.Marshal(backup)
 	if err != nil {
 		return "", err
 	}
@@ -64,17 +68,26 @@ func (s *Store) ExportBackup(state model.AppState) (string, error) {
 }
 
 func (s *Store) ImportBackup(rawText string) (model.AppState, error) {
+	if strings.TrimSpace(rawText) == "" {
+		return model.AppState{}, fmt.Errorf("backup JSON is required")
+	}
+	return s.ImportBackupReader(strings.NewReader(rawText), 0)
+}
+
+// ImportBackupReader streams the backup JSON instead of loading it as one
+// string through the UI bridge, so large legitimate backups (big resolver
+// files) import successfully. maxBytes <= 0 means the default cap.
+func (s *Store) ImportBackupReader(reader io.Reader, maxBytes int64) (model.AppState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	rawText = strings.TrimSpace(rawText)
-	if rawText == "" {
-		return model.AppState{}, fmt.Errorf("backup JSON is required")
+	if maxBytes <= 0 {
+		maxBytes = MaxBackupBytes
 	}
-
 	var backup desktopBackup
-	if err := json.Unmarshal([]byte(rawText), &backup); err != nil {
-		return model.AppState{}, fmt.Errorf("invalid backup JSON")
+	decoder := json.NewDecoder(io.LimitReader(reader, maxBytes+1))
+	if err := decoder.Decode(&backup); err != nil {
+		return model.AppState{}, fmt.Errorf("invalid backup JSON or backup larger than %d MB", maxBytes>>20)
 	}
 	if backup.Schema != desktopBackupSchema {
 		return model.AppState{}, fmt.Errorf("unsupported backup schema")

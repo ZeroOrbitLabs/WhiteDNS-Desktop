@@ -4540,9 +4540,12 @@ function FullBackupPage({
     onError("");
     setSelectingBackup(true);
     try {
-      const rawText = await backend.selectBackupFile();
-      if (rawText) {
-        setRestoreText(rawText);
+      const next = await backend.importBackupFile();
+      if (next) {
+        onState(next);
+        setRestoreText("");
+        setRestoreOpen(false);
+        onSuccess("Restored backup.");
       }
     } catch (err) {
       onError(messageFromError(err));
@@ -4594,9 +4597,9 @@ function FullBackupPage({
               <FieldLabel>Backup file</FieldLabel>
               <Button type="button" variant="outline" className="w-full justify-start" disabled={selectingBackup} onClick={selectBackupFile}>
                 <FileText />
-                {selectingBackup ? "Opening…" : restoreText ? "Choose a different backup" : "Choose backup JSON"}
+                {selectingBackup ? "Restoring…" : "Choose backup JSON and restore"}
               </Button>
-              <FieldDescription>Uses the native file picker. You can also paste backup JSON below.</FieldDescription>
+              <FieldDescription>Restores directly from the file, including large backups. You can also paste backup JSON below.</FieldDescription>
             </Field>
             <TextAreaField
               label="Backup JSON"

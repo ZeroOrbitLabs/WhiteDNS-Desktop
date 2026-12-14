@@ -113,6 +113,7 @@ type AppApi = {
   SaveBackup(): Promise<string>;
   SelectBackupFile(): Promise<string>;
   ImportBackup(rawText: string): Promise<AppState>;
+  ImportBackupFile(): Promise<AppState>;
   Quit(): Promise<void>;
 };
 
@@ -220,6 +221,7 @@ export const backend = {
   saveBackup: () => app().SaveBackup(),
   selectBackupFile: () => app().SelectBackupFile(),
   importBackup: (rawText: string) => app().ImportBackup(rawText),
+  importBackupFile: () => app().ImportBackupFile(),
   quit: () => app().Quit(),
 };
 

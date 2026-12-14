@@ -548,3 +548,31 @@ func TestStoreBackupRoundTripIncludesFileBackedResolvers(t *testing.T) {
 		t.Fatalf("restored resolver file missing content: %s", raw)
 	}
 }
+
+func TestImportBackupReaderHandlesLargeBackup(t *testing.T) {
+	tempDir := t.TempDir()
+	sourcePath := filepath.Join(tempDir, "resolvers.txt")
+	large := strings.Repeat("1.1.1.1\n8.8.8.8\n9.9.9.9\n", 60000) // ~1.4 MB resolver file
+	if err := os.WriteFile(sourcePath, []byte(large), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceStore := NewStore(filepath.Join(tempDir, "source", "state.json"))
+	resolverProfile, err := sourceStore.ImportResolverFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := model.DefaultAppState()
+	state.ResolverProfiles = append(state.ResolverProfiles, resolverProfile)
+	state.SelectedResolverProfileID = resolverProfile.ID
+	backup, err := sourceStore.ExportBackup(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetStore := NewStore(filepath.Join(tempDir, "target", "state.json"))
+	if _, err := targetStore.ImportBackupReader(strings.NewReader(backup), MaxBackupBytes); err != nil {
+		t.Fatalf("large legitimate backup must import: %v", err)
+	}
+	if _, err := targetStore.ImportBackupReader(strings.NewReader(backup), 1024); err == nil {
+		t.Fatal("expected clear error when backup exceeds cap")
+	}
+}
