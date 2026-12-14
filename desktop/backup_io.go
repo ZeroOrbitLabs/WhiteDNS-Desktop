@@ -43,13 +43,7 @@ func (a *App) SaveBackup() (string, error) {
 
 func (a *App) SelectBackupFile() (string, error) {
 	if a.ctx == nil {
-		return a.state, fmt.Errorf("file picker is unavailable")
-	}
-	a.mu.Lock()
-	disconnected := a.state.Runtime.Status == model.RuntimeDisconnected || a.state.Runtime.Status == model.RuntimeFailed
-	a.mu.Unlock()
-	if !disconnected {
-		return a.state, fmt.Errorf("backup can only be restored while disconnected")
+		return "", fmt.Errorf("file picker is unavailable")
 	}
 	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Open WhiteDNS full backup",
