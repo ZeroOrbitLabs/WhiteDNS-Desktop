@@ -121,3 +121,32 @@ bad ip
 		t.Fatalf("unexpected port for 1.1.1.1: got=%d want=%d", resolverMap["1.1.1.1"], 5353)
 	}
 }
+
+func TestStreamClientResolversChunksBounded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client_resolvers.txt")
+	content := "10.0.0.0/24\n8.8.8.8:5353\n# comment\n\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	total := 0
+	chunks := 0
+	err := StreamClientResolvers(path, 64, func(chunk []ResolverAddress) error {
+		if len(chunk) > 64 {
+			t.Fatalf("chunk exceeds bound: %d", len(chunk))
+		}
+		chunks++
+		total += len(chunk)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("StreamClientResolvers returned error: %v", err)
+	}
+	// /24 usable hosts (254) + 1 explicit resolver.
+	if total != 255 {
+		t.Fatalf("unexpected streamed count: got=%d want=255", total)
+	}
+	if chunks < 4 {
+		t.Fatalf("expected multiple bounded chunks, got=%d", chunks)
+	}
+}

@@ -25,8 +25,8 @@ const (
 	defaultValidatorRangeCSVName    = "filtered_ipv4.csv"
 	defaultValidatorWorkerCount     = 128
 	maxValidatorWorkerCount         = 2048
-	maxValidatorRangeHosts          = 4000000
-	maxValidatorRangeSelectionHosts = 4000000
+	maxValidatorRangeHosts          = 15000000
+	maxValidatorRangeSelectionHosts = 15000000
 	validatorImportInvalidSampleMax = 12
 	validatorStateEmitInterval      = 2 * time.Second
 )

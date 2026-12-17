@@ -145,7 +145,7 @@ func (a *App) SelectScannerInputFile() (model.ScannerState, error) {
 	if oldInput != "" && oldInput != summary.Path {
 		_ = os.Remove(oldInput)
 	}
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 	return state, nil
 }
 
@@ -253,7 +253,7 @@ func (a *App) StartScannerScan(request model.ScannerStartRequest) (model.Scanner
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	cleanupOnError = false
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 
 	go a.runDNSScannerProcess(ctx, runID, binaryPath, configFile, bootstrapResolversFile, inputPath, controlFile, a.scannerResultsPath, runtimeDir)
 	return state, nil
@@ -362,7 +362,7 @@ func (a *App) startConnectionUpgradeScannerRun(plan connectionUpgradeScanPlan) e
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	cleanupOnError = false
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 
 	go a.runDNSScannerProcess(ctx, runID, binaryPath, configFile, bootstrapResolversFile, inputPath, controlFile, a.scannerResultsPath, runtimeDir)
 	return nil
@@ -396,7 +396,7 @@ func (a *App) failConnectionUpgradeScanner(plan connectionUpgradeScanPlan, err e
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 }
 
 func (a *App) SetScannerPaused(paused bool) (model.ScannerState, error) {
@@ -435,10 +435,10 @@ func (a *App) SetScannerPaused(paused bool) (model.ScannerState, error) {
 			a.scannerState.Message = message
 		}
 	}
-	a.persistScannerSnapshotLocked()
+	a.persistScannerSnapshotForceLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerStateForce(state)
 	return state, nil
 }
 
@@ -449,7 +449,14 @@ func (a *App) CancelScannerScan() (model.ScannerState, error) {
 		a.scannerCancel = nil
 	}
 	if a.scannerState.Status == model.ScannerRunning {
-		_ = a.refreshScannerValidResolversLocked()
+		if err := a.refreshScannerValidResolversLocked(); err != nil {
+			a.markScannerFailedLocked(err)
+			a.persistScannerSnapshotLocked()
+			state := cloneScannerState(a.scannerState)
+			a.scannerMu.Unlock()
+			a.emitScannerState(state)
+			return state, nil
+		}
 		a.scannerState.Status = model.ScannerCancelled
 		a.scannerState.Paused = false
 		a.scannerState.RestartAvailable = false
@@ -459,7 +466,7 @@ func (a *App) CancelScannerScan() (model.ScannerState, error) {
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 	return state, nil
 }
 
@@ -485,7 +492,7 @@ func (a *App) ClearScannerResults() (model.ScannerState, error) {
 	if inputPath != "" {
 		_ = os.Remove(inputPath)
 	}
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 	return state, nil
 }
 
@@ -495,8 +502,16 @@ func (a *App) SaveScannerResolverProfile(name string) (model.ResolverImportResul
 		a.scannerMu.Unlock()
 		return model.ResolverImportResult{State: a.GetAppState()}, err
 	}
-	validResolvers := append([]string(nil), a.scannerState.ValidResolvers...)
+	resultsPath := a.scannerResultsPath
+	sample := append([]string(nil), a.scannerState.ValidResolvers...)
 	a.scannerMu.Unlock()
+	validResolvers, fileErr := readScannerResultFile(resultsPath) // explicit apply/save materialization; results file remains authoritative, sample/UI bounded
+	if fileErr != nil {
+		return model.ResolverImportResult{State: a.GetAppState()}, fileErr
+	}
+	if len(validResolvers) == 0 {
+		validResolvers = sample
+	}
 	if len(validResolvers) == 0 {
 		return model.ResolverImportResult{State: a.GetAppState()}, fmt.Errorf("no valid DNS resolvers to save")
 	}
@@ -538,16 +553,32 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 		a.scannerMu.Unlock()
 		return a.GetAppState(), err
 	}
-	validResolvers := append([]string(nil), a.scannerState.ValidResolvers...)
+	resultsPath := a.scannerResultsPath
+	sample := append([]string(nil), a.scannerState.ValidResolvers...)
+	runID := a.scannerRunID
+	selID := a.scannerState.SelectedConnectionProfileID
+	a.scannerMu.Unlock()
+	validResolvers, fileErr := readScannerResultFile(resultsPath)
+	if fileErr != nil {
+		return a.GetAppState(), fileErr
+	}
+	if len(validResolvers) == 0 {
+		validResolvers = sample
+	}
+	a.scannerMu.Lock()
+	if a.scannerRunID != runID || a.scannerState.SelectedConnectionProfileID != selID {
+		a.scannerMu.Unlock()
+		return a.GetAppState(), fmt.Errorf("scanner state changed during apply")
+	}
 	connectionID := strings.TrimSpace(a.scannerState.SelectedConnectionProfileID)
 	a.scannerState.RestartAvailable = false
 	a.scannerState.AutoRestart = false
 	a.scannerState.Message = "Restarting VPN with scanned resolvers."
 	a.scannerState.Error = ""
-	a.persistScannerSnapshotLocked()
+	a.persistScannerSnapshotForceLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerStateForce(state)
 	if len(validResolvers) == 0 {
 		return a.GetAppState(), fmt.Errorf("no valid DNS resolvers to apply")
 	}
@@ -604,7 +635,7 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 	a.persistScannerSnapshotLocked()
 	scannerState := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", scannerState)
+	a.emitScannerState(scannerState)
 	return next, nil
 }
 
@@ -620,7 +651,7 @@ func (a *App) DismissScannerConnectionUpgrade() (model.ScannerState, error) {
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 	return state, nil
 }
 
@@ -653,11 +684,25 @@ func (a *App) markScannerUpgradeRestartFailed(err error) {
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 }
 
 func (a *App) runDNSScannerProcess(ctx context.Context, runID int64, binaryPath string, configFile string, bootstrapResolversFile string, scannerInputFile string, controlFile string, reportFile string, runtimeDir string) {
 	defer os.RemoveAll(runtimeDir)
+	// Connected engines stream internally in 8192 chunks with cumulative totals.
+	a.scannerMu.Lock()
+	a.scannerChunked = true
+	a.scannerMu.Unlock()
+	defer func() {
+		a.scannerMu.Lock()
+		if a.scannerRunID == runID {
+			a.scannerChunked = false
+			a.scannerChunkOffset = 0
+			a.scannerChunkValidBase = 0
+			a.scannerChunkRejectedBase = 0
+		}
+		a.scannerMu.Unlock()
+	}()
 
 	cmd := exec.CommandContext(ctx, binaryPath, dnsScannerCommandArgs(configFile, bootstrapResolversFile)...)
 	hideConsoleWindow(cmd)
@@ -719,35 +764,48 @@ func (a *App) handleDNSScannerLogLine(runID int64, line string) {
 				a.persistScannerSnapshotLocked()
 				state := cloneScannerState(a.scannerState)
 				a.scannerMu.Unlock()
-				a.emit("scanner:state", state)
+				a.emitScannerState(state)
 				return
 			}
-			if !dnsScannerProgressBelongsToInputScan(progress, a.scannerState.Total) {
+			if !dnsScannerProgressBelongsToInputScan(progress, a.scannerState.Total, a.scannerChunked) {
 				a.scannerMu.Unlock()
 				return
 			}
 			if progress.Phase != "" {
 				a.scannerState.Phase = progress.Phase
 			}
-			if progress.Total > 0 {
+			if progress.Total > a.scannerState.Total {
 				a.scannerState.Total = progress.Total
 			}
 			if progress.Completed >= 0 {
-				a.scannerState.Completed = progress.Completed
+				if v := a.scannerChunkOffset + progress.Completed; v >= a.scannerState.Completed || !a.scannerChunked {
+					a.scannerState.Completed = v
+				}
 			}
 			a.scannerState.ScannedResolverCount = a.scannerState.Completed
 			if progress.Valid >= 0 {
-				a.scannerState.Valid = progress.Valid
+				if v := a.scannerChunkValidBase + progress.Valid; v >= a.scannerState.Valid || !a.scannerChunked {
+					a.scannerState.Valid = v
+				}
 			}
 			if progress.Rejected >= 0 {
-				a.scannerState.Rejected = progress.Rejected
+				if v := a.scannerChunkRejectedBase + progress.Rejected; v >= a.scannerState.Rejected || !a.scannerChunked {
+					a.scannerState.Rejected = v
+				}
 			}
-			_ = a.refreshScannerValidResolversLocked()
+			if err := a.refreshScannerValidResolversLocked(); err != nil {
+				a.markScannerFailedLocked(err)
+				a.persistScannerSnapshotLocked()
+				state := cloneScannerState(a.scannerState)
+				a.scannerMu.Unlock()
+				a.emitScannerState(state)
+				return
+			}
 			a.scannerState.Message = dnsScannerProgressMessage(a.scannerState)
 			a.persistScannerSnapshotLocked()
 			state := cloneScannerState(a.scannerState)
 			a.scannerMu.Unlock()
-			a.emit("scanner:state", state)
+			a.emitScannerState(state)
 			return
 		}
 		a.scannerMu.Unlock()
@@ -767,21 +825,31 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 		a.persistScannerSnapshotLocked()
 		state := cloneScannerState(a.scannerState)
 		a.scannerMu.Unlock()
-		a.emit("scanner:state", state)
+		a.emitScannerState(state)
 		return
 	}
-	if !dnsScannerResolverStateBelongsToInputScan(resolvers, a.scannerState.Total) {
+	if !dnsScannerResolverStateBelongsToInputScan(resolvers, a.scannerState.Total, a.scannerChunked) {
 		a.scannerMu.Unlock()
 		return
 	}
-	if resolvers.TotalCount > 0 {
+	expectedTotal := a.scannerState.Total
+	if resolvers.TotalCount > a.scannerState.Total && !a.scannerChunked {
 		a.scannerState.Total = resolvers.TotalCount
 	}
 	if resolvers.ValidCount >= 0 {
-		a.scannerState.Valid = resolvers.ValidCount
+		// Engine counts are chunk-local in chunked mode; never let them
+		// regress the exact cumulative counter.
+		if v := a.scannerChunkValidBase + resolvers.ValidCount; v > a.scannerState.Valid {
+			a.scannerState.Valid = v
+		}
+		if count := a.scannerValidSeenCountLocked(); count > a.scannerState.Valid {
+			a.scannerState.Valid = count
+		}
 	}
 	if resolvers.RejectedCount >= 0 {
-		a.scannerState.Rejected = resolvers.RejectedCount
+		if v := a.scannerChunkRejectedBase + resolvers.RejectedCount; v > a.scannerState.Rejected {
+			a.scannerState.Rejected = v
+		}
 	}
 	completed := resolvers.ValidCount + resolvers.RejectedCount
 	if resolvers.TotalCount > 0 && resolvers.PendingCount >= 0 {
@@ -802,7 +870,8 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 		a.scannerState.Valid = len(a.scannerState.ValidResolvers)
 	}
 
-	if dnsScannerResolverStateComplete(resolvers) && reportErr != nil {
+	complete := dnsScannerResolverStateComplete(resolvers) && expectedTotal > 0 && resolvers.TotalCount >= expectedTotal
+	if reportErr != nil {
 		a.scannerState.Status = model.ScannerFailed
 		a.scannerState.Paused = false
 		a.scannerState.Error = reportErr.Error()
@@ -811,7 +880,7 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 		a.scannerCancel = nil
 		a.scannerControlFile = ""
 		a.scannerRuntimeDir = ""
-	} else if dnsScannerResolverStateComplete(resolvers) {
+	} else if complete {
 		a.scannerState.Status = model.ScannerCompleted
 		a.scannerState.Paused = false
 		a.scannerState.Phase = "mtu"
@@ -832,7 +901,7 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 	if cancel != nil {
 		cancel()
 	}
@@ -849,17 +918,19 @@ func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
 		a.scannerInputStarted = true
 		a.scannerState.Phase = "mtu"
 		a.scannerState.Message = dnsScannerProgressMessage(a.scannerState)
-		if event.Total > 0 {
+		if event.Total > 0 && !a.scannerChunked {
 			a.scannerState.Total = event.Total
 			a.scannerState.Message = dnsScannerProgressMessage(a.scannerState)
 		}
-		a.scannerState.Completed = 0
-		a.scannerState.ScannedResolverCount = 0
-		a.scannerState.Valid = 0
-		a.scannerState.Rejected = 0
-		a.scannerState.ValidResolvers = []string{}
+		if a.scannerChunkOffset == 0 {
+			a.scannerState.Completed = 0
+			a.scannerState.ScannedResolverCount = 0
+			a.scannerState.Valid = 0
+			a.scannerState.Rejected = 0
+			a.scannerState.ValidResolvers = []string{}
+			a.scannerState.WorkingPaths = []string{}
+		}
 		a.scannerState.TestingPaths = []string{}
-		a.scannerState.WorkingPaths = []string{}
 		a.scannerState.Error = ""
 	case "testing", "path":
 		if event.Resolver != "" {
@@ -868,7 +939,9 @@ func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
 				label += " (" + strings.ToUpper(event.Transport) + ")"
 			}
 			if event.Event == "testing" {
-				a.scannerState.TestingPaths = append(a.scannerState.TestingPaths, label)
+				if len(a.scannerState.TestingPaths) < scannerPathSampleLimit {
+					a.scannerState.TestingPaths = append(a.scannerState.TestingPaths, label)
+				}
 			} else {
 				for i, item := range a.scannerState.TestingPaths {
 					if item == label {
@@ -877,45 +950,56 @@ func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
 					}
 				}
 				if event.Usable && !containsString(a.scannerState.WorkingPaths, label) {
-					a.scannerState.WorkingPaths = append(a.scannerState.WorkingPaths, label)
+					if len(a.scannerState.WorkingPaths) < scannerPathSampleLimit {
+						a.scannerState.WorkingPaths = append(a.scannerState.WorkingPaths, label)
+					}
 				}
 			}
 		}
 	case "valid":
-		if event.Resolver != "" && !containsString(a.scannerState.ValidResolvers, event.Resolver) {
-			if err := a.appendScannerValidResolverLocked(event.Resolver); err != nil {
-				a.scannerState.Status = model.ScannerFailed
-				a.scannerState.Paused = false
-				a.scannerState.Error = err.Error()
-				a.scannerState.Message = "DNS scanner failed to save partial results"
-				a.scannerState.FinishedAt = time.Now().UnixMilli()
-				if a.scannerCancel != nil {
-					a.scannerCancel()
-					a.scannerCancel = nil
+		if event.Resolver != "" {
+			alreadySeen := a.scannerValidAlreadySeenLocked(event.Resolver)
+			if !alreadySeen || a.scannerValidSeenErr != nil {
+				err := a.scannerValidSeenErr
+				if err == nil {
+					err = a.appendScannerValidResolverLocked(event.Resolver)
 				}
-				a.persistScannerSnapshotLocked()
-				state := cloneScannerState(a.scannerState)
-				a.scannerMu.Unlock()
-				a.emit("scanner:state", state)
-				return
+				if err == nil {
+					a.noteScannerValidResolverLocked(event.Resolver)
+					err = a.scannerValidSeenErr
+				}
+				if err != nil {
+					a.scannerState.Status = model.ScannerFailed
+					a.scannerState.Paused = false
+					a.scannerState.Error = err.Error()
+					a.scannerState.Message = "DNS scanner failed to save partial results"
+					a.scannerState.FinishedAt = time.Now().UnixMilli()
+					if a.scannerCancel != nil {
+						a.scannerCancel()
+						a.scannerCancel = nil
+					}
+					a.persistScannerSnapshotLocked()
+					state := cloneScannerState(a.scannerState)
+					a.scannerMu.Unlock()
+					a.emitScannerState(state)
+					return
+				}
 			}
-			a.scannerState.ValidResolvers = append(a.scannerState.ValidResolvers, event.Resolver)
-		}
-		if len(a.scannerState.ValidResolvers) > a.scannerState.Valid {
-			a.scannerState.Valid = len(a.scannerState.ValidResolvers)
 		}
 	case "rejected":
 		a.scannerState.Message = "DNS resolver rejected"
 	case "complete":
 		a.scannerState.TestingPaths = []string{}
 		if event.Total > 0 {
-			a.scannerState.Total = event.Total
-			a.scannerState.Completed = event.Total
-			a.scannerState.ScannedResolverCount = event.Total
+			if !a.scannerChunked {
+				a.scannerState.Total = event.Total
+			}
+			a.scannerState.Completed = a.scannerChunkOffset + event.Total
+			a.scannerState.ScannedResolverCount = a.scannerState.Completed
 		}
 		if event.Valid > 0 || event.Rejected > 0 {
-			a.scannerState.Valid = event.Valid
-			a.scannerState.Rejected = event.Rejected
+			a.scannerState.Valid = a.scannerChunkValidBase + event.Valid
+			a.scannerState.Rejected = a.scannerChunkRejectedBase + event.Rejected
 		}
 	}
 	a.persistScannerSnapshotLocked()
@@ -923,7 +1007,21 @@ func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
 	a.scannerMu.Unlock()
 	// Preserve telemetry order: a delayed running event must not overwrite
 	// the terminal state emitted immediately after a short scan exits.
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
+}
+
+// markScannerFailedLocked fails the running scan visibly on a persistence
+// or dedup error; terminal Completed/Cancelled must never mask it.
+func (a *App) markScannerFailedLocked(err error) {
+	a.scannerState.Status = model.ScannerFailed
+	a.scannerState.Paused = false
+	a.scannerState.Error = err.Error()
+	a.scannerState.Message = "DNS scanner failed to save partial results"
+	a.scannerState.FinishedAt = time.Now().UnixMilli()
+	if a.scannerCancel != nil {
+		a.scannerCancel()
+		a.scannerCancel = nil
+	}
 }
 
 func (a *App) finishDNSScannerRun(runID int64, status string, message string) {
@@ -939,10 +1037,13 @@ func (a *App) finishDNSScannerRun(runID int64, status string, message string) {
 		a.persistScannerSnapshotLocked()
 		state := cloneScannerState(a.scannerState)
 		a.scannerMu.Unlock()
-		a.emit("scanner:state", state)
+		a.emitScannerState(state)
 		return
 	}
-	_ = a.refreshScannerValidResolversLocked()
+	if err := a.refreshScannerValidResolversLocked(); err != nil && status == model.ScannerCompleted {
+		status = model.ScannerFailed
+		message = err.Error()
+	}
 	a.scannerState.Status = status
 	a.scannerState.TestingPaths = []string{}
 	if status == model.ScannerFailed {
@@ -968,7 +1069,7 @@ func (a *App) finishDNSScannerRun(runID int64, status string, message string) {
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
-	a.emit("scanner:state", state)
+	a.emitScannerState(state)
 }
 
 func scannerPersistencePaths(configDir string) (string, string, error) {
@@ -988,14 +1089,17 @@ func loadPersistedScannerSnapshot(snapshotPath string, resultsPath string) (mode
 		}
 	}
 
-	validResolvers, resultsErr := readScannerResultFile(resultsPath)
-	if resultsErr != nil && snapshotLoaded {
-		validResolvers = append([]string(nil), snapshot.State.ValidResolvers...)
+	// Bounded sample + streamed line count; the results file stays
+	// authoritative and is never fully materialized or deduplicated at
+	// startup (exact unique count re-established on valid-seen seeding).
+	validResolvers, validCount, resultsErr := summarizeResolverFileSample(resultsPath, scannerValidSampleLimit)
+	if (resultsErr != nil || validCount == 0) && snapshotLoaded && len(snapshot.State.ValidResolvers) > 0 {
+		validResolvers = capScannerSample(snapshot.State.ValidResolvers, scannerValidSampleLimit)
+		if validCount == 0 {
+			validCount = len(snapshot.State.ValidResolvers)
+		}
 	}
-	if len(validResolvers) == 0 && snapshotLoaded && len(snapshot.State.ValidResolvers) > 0 {
-		validResolvers = append([]string(nil), snapshot.State.ValidResolvers...)
-	}
-	if !snapshotLoaded && len(validResolvers) == 0 {
+	if !snapshotLoaded && validCount == 0 {
 		return model.ScannerState{}, "", false
 	}
 
@@ -1005,10 +1109,13 @@ func loadPersistedScannerSnapshot(snapshotPath string, resultsPath string) (mode
 			Status:       model.ScannerFailed,
 			Mode:         dnsScannerModeManual,
 			Phase:        "recovered",
-			Message:      fmt.Sprintf("Recovered %d valid resolver%s from the previous DNS scanner run.", len(validResolvers), pluralSuffix(len(validResolvers))),
+			Message:      fmt.Sprintf("Recovered %d valid resolver%s from the previous DNS scanner run.", validCount, pluralSuffix(validCount)),
 			ScanParallel: defaultDNSScannerParallel,
 			FinishedAt:   time.Now().UnixMilli(),
 		}
+	}
+	if resultsErr != nil && state.Error == "" {
+		state.Error = "Could not read previous scanner results: " + resultsErr.Error()
 	}
 	if state.Status == "" {
 		state.Status = model.ScannerFailed
@@ -1020,8 +1127,12 @@ func loadPersistedScannerSnapshot(snapshotPath string, resultsPath string) (mode
 		state.ScanParallel = defaultDNSScannerParallel
 	}
 	state.ValidResolvers = validResolvers
-	if len(validResolvers) > state.Valid {
-		state.Valid = len(validResolvers)
+	if resultsErr == nil && validCount > 0 {
+		// File is authoritative; a stale snapshot counter must not
+		// overstate the unique count.
+		state.Valid = validCount
+	} else if validCount > state.Valid {
+		state.Valid = validCount
 	}
 	if completed := state.Valid + state.Rejected; completed > state.Completed {
 		state.Completed = completed
@@ -1034,7 +1145,7 @@ func loadPersistedScannerSnapshot(snapshotPath string, resultsPath string) (mode
 		state.Paused = false
 		state.Phase = "recovered"
 		state.Error = "DNS scanner stopped before completion"
-		state.Message = fmt.Sprintf("Previous DNS scanner run was interrupted; recovered %d valid resolver%s.", len(validResolvers), pluralSuffix(len(validResolvers)))
+		state.Message = fmt.Sprintf("Previous DNS scanner run was interrupted; recovered %d valid resolver%s.", validCount, pluralSuffix(validCount))
 		if state.FinishedAt == 0 {
 			state.FinishedAt = time.Now().UnixMilli()
 		}
@@ -1049,14 +1160,28 @@ func (a *App) appendScannerValidResolverLocked(resolver string) error {
 	return appendScannerResultFile(a.scannerResultsPath, resolver)
 }
 
+func (a *App) persistScannerSnapshotForceLocked() {
+	a.scannerLastPersist = time.Time{}
+	a.persistScannerSnapshotLocked()
+}
 func (a *App) persistScannerSnapshotLocked() {
 	if strings.TrimSpace(a.scannerSnapshotPath) == "" {
 		return
 	}
+	// Throttle checkpoint writes while running; the results file holds
+	// valid resolvers incrementally, so the snapshot only needs counters.
+	if a.scannerState.Status == model.ScannerRunning && time.Since(a.scannerLastPersist) < scannerPersistInterval {
+		return
+	}
+	a.scannerLastPersist = time.Now()
+	persisted := cloneScannerState(a.scannerState)
+	persisted.ValidResolvers = nil
+	persisted.TestingPaths = nil
+	persisted.WorkingPaths = nil
 	snapshot := scannerPersistedSnapshot{
 		Version:   1,
 		InputPath: a.scannerInputPath,
-		State:     cloneScannerState(a.scannerState),
+		State:     persisted,
 		UpdatedAt: time.Now().UnixMilli(),
 	}
 	if err := writeScannerSnapshot(a.scannerSnapshotPath, snapshot); err != nil && a.scannerState.Status == model.ScannerRunning {
@@ -1066,6 +1191,15 @@ func (a *App) persistScannerSnapshotLocked() {
 }
 
 func (a *App) resetScannerResultsFileLocked() {
+	a.scannerChunkOffset = 0
+	a.scannerChunkValidBase = 0
+	a.scannerChunkRejectedBase = 0
+	a.scannerChunked = false
+	a.resetScannerValidSeenLocked()
+	a.scannerResultsOffset = 0
+	a.scannerResultsPartial = ""
+	a.scannerLastEmit = time.Time{}
+	a.scannerLastPersist = time.Time{}
 	if strings.TrimSpace(a.scannerResultsPath) != "" {
 		_ = os.Remove(a.scannerResultsPath)
 	}
@@ -1114,21 +1248,7 @@ func appendScannerResultFile(path string, resolver string) error {
 }
 
 func (a *App) refreshScannerValidResolversLocked() error {
-	if strings.TrimSpace(a.scannerResultsPath) == "" {
-		return nil
-	}
-	validResolvers, err := readScannerResultFile(a.scannerResultsPath)
-	if err != nil {
-		return err
-	}
-	if validResolvers == nil {
-		validResolvers = []string{}
-	}
-	a.scannerState.ValidResolvers = validResolvers
-	if len(validResolvers) > a.scannerState.Valid {
-		a.scannerState.Valid = len(validResolvers)
-	}
-	return nil
+	return a.refreshScannerValidResolversIncrementalLocked()
 }
 
 func readScannerResultFile(path string) ([]string, error) {
@@ -1207,6 +1327,7 @@ func (a *App) normalizeScannerInputFile(sourcePath string) (scannerInputSummary,
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return scannerInputSummary{}, err
 	}
+	sweepStaleScannerTempFiles(destDir, "scanner-dedup-*")
 	dest := filepath.Join(destDir, fmt.Sprintf("scanner-input-%d.resolvers", time.Now().UnixNano()))
 	tmp := fmt.Sprintf("%s.%d.tmp", dest, time.Now().UnixNano())
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -1218,40 +1339,39 @@ func (a *App) normalizeScannerInputFile(sourcePath string) (scannerInputSummary,
 		Path:     dest,
 		FileName: filepath.Base(sourcePath),
 	}
-	seen := map[string]struct{}{}
-	scanner := bufio.NewScanner(source)
-	scanner.Buffer(make([]byte, 1024), 1024*1024)
-	for scanner.Scan() {
-		for _, token := range scannerInputTokens(scanner.Text()) {
-			resolvers, ok := scannerResolversFromToken(token)
-			if !ok {
-				summary.Invalid++
-				continue
-			}
-			for _, resolver := range resolvers {
-				if _, exists := seen[resolver]; exists {
-					summary.Duplicates++
+	// External dedup: memory bounded by sort runs/merge fan-in, not by
+	// unique count. Resolver strings here are canonical (port 53 stripped,
+	// addresses unmapped), so string identity matches compact-key identity.
+	unique, duplicates, dedupErr := externalDedupWrite(out, destDir, scannerMaxInputResolvers, func(emit func(string) error) error {
+		scanner := bufio.NewScanner(source)
+		scanner.Buffer(make([]byte, 1024), 1024*1024)
+		for scanner.Scan() {
+			for _, token := range scannerInputTokens(scanner.Text()) {
+				resolvers, ok := scannerResolversFromToken(token)
+				if !ok {
+					summary.Invalid++
 					continue
 				}
-				seen[resolver] = struct{}{}
-				if _, err := out.WriteString(resolver + "\n"); err != nil {
-					_ = out.Close()
-					_ = os.Remove(tmp)
-					return summary, err
+				for _, resolver := range resolvers {
+					if err := emit(resolver); err != nil {
+						return err
+					}
 				}
-				summary.Total++
 			}
 		}
-	}
+		return scanner.Err()
+	})
 	closeErr := out.Close()
-	if err := scanner.Err(); err != nil {
+	if dedupErr != nil {
 		_ = os.Remove(tmp)
-		return summary, err
+		return summary, dedupErr
 	}
 	if closeErr != nil {
 		_ = os.Remove(tmp)
 		return summary, closeErr
 	}
+	summary.Total = unique
+	summary.Duplicates = duplicates
 	if summary.Total == 0 {
 		_ = os.Remove(tmp)
 		return summary, fmt.Errorf("scanner input file contains no valid DNS resolver IPs")
@@ -1663,22 +1783,28 @@ func dnsScannerResolverStateComplete(state model.ResolverRuntimeState) bool {
 	return state.ValidCount+state.RejectedCount == state.TotalCount
 }
 
-func dnsScannerResolverStateBelongsToInputScan(state model.ResolverRuntimeState, expectedTotal int) bool {
+func dnsScannerResolverStateBelongsToInputScan(state model.ResolverRuntimeState, expectedTotal int, chunked bool) bool {
 	if state.TotalCount <= 0 {
 		return false
 	}
-	if expectedTotal > 0 && state.TotalCount != expectedTotal {
-		return false
+	if expectedTotal > 0 {
+		if chunked {
+			return state.TotalCount <= expectedTotal
+		}
+		return state.TotalCount == expectedTotal
 	}
 	return true
 }
 
-func dnsScannerProgressBelongsToInputScan(progress model.ConnectionProgress, expectedTotal int) bool {
+func dnsScannerProgressBelongsToInputScan(progress model.ConnectionProgress, expectedTotal int, chunked bool) bool {
 	if progress.Phase != "mtu" || progress.Total <= 0 {
 		return false
 	}
-	if expectedTotal > 0 && progress.Total != expectedTotal {
-		return false
+	if expectedTotal > 0 {
+		if chunked {
+			return progress.Total <= expectedTotal
+		}
+		return progress.Total == expectedTotal
 	}
 	return true
 }
@@ -1767,9 +1893,9 @@ func (a *App) newDNSScannerRuntimeDir() (string, error) {
 }
 
 func cloneScannerState(state model.ScannerState) model.ScannerState {
-	state.ValidResolvers = append([]string(nil), state.ValidResolvers...)
-	state.TestingPaths = append([]string(nil), state.TestingPaths...)
-	state.WorkingPaths = append([]string(nil), state.WorkingPaths...)
+	state.ValidResolvers = capScannerSample(state.ValidResolvers, scannerValidSampleLimit)
+	state.TestingPaths = capScannerSample(state.TestingPaths, scannerPathSampleLimit)
+	state.WorkingPaths = capScannerSample(state.WorkingPaths, scannerPathSampleLimit)
 	if state.Status != model.ScannerRunning {
 		state.TestingPaths = nil
 	}

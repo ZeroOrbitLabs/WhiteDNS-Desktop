@@ -6,8 +6,9 @@ import (
 	"whitedns-desktop/internal/model"
 )
 
-// The pinned Soar helper limits explicit resolver scanning to eight workers.
-const MaxSoarScannerParallel = 8
+// Explicit resolver scanning is bounded to 64 concurrent probes; each
+// probe is a full authenticated tunnel check, so this caps sockets/FDs.
+const MaxSoarScannerParallel = 64
 
 func RenderSoarScannerConfig(connection model.ConnectionProfile, parallel int) (string, error) {
 	if err := model.ValidateSoarProfile(connection); err != nil {

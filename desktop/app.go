@@ -76,6 +76,19 @@ type App struct {
 	scannerRunID               int64
 	scannerInputStarted        bool
 	scannerAutoApplyStarted    bool
+	scannerValidSeenSet        *diskStringSet
+	scannerValidSeenErr        error
+	scannerValidSeenSeeding    bool
+	scannerRefreshing          bool
+	scannerResultsOffset       int64
+	scannerResultsPartial      string
+	scannerLastEmit            time.Time
+	scannerEmitPending         bool
+	scannerLastPersist         time.Time
+	scannerChunkOffset         int
+	scannerChunkValidBase      int
+	scannerChunkRejectedBase   int
+	scannerChunked             bool
 
 	firewallChecker       firewallChecker
 	runtimeManagerFactory runtimeManagerFactory
@@ -176,6 +189,9 @@ func (a *App) shutdown(ctx context.Context) {
 	_, _ = a.CancelValidatorScan()
 	a.waitValidatorStopped(5 * time.Second)
 	_, _ = a.CancelScannerScan()
+	a.scannerMu.Lock()
+	a.resetScannerValidSeenLocked()
+	a.scannerMu.Unlock()
 }
 
 func (a *App) GetAppState() model.AppState {

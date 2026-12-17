@@ -119,7 +119,7 @@ func (c config) validate() error {
 		{o.SafeQName, 101, 253}, {o.MaxQName, o.SafeQName, 253}, {o.MaxAnswer, 512, 1232},
 		{o.HoldMs, 100, 1500}, {o.MaxInflight, 8, 1024}, {o.MaxPathWindow, 2, 128}, {o.MaxStreams, 8, 256},
 		{o.StreamWindowKiB, 64, 1024}, {o.SendBufferKiB, 32, 1024}, {o.SessionIdleSeconds, 15, 110},
-		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 16}, {o.DiscoveryPaceMs, 100, 5000},
+		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 64}, {o.DiscoveryPaceMs, 100, 5000},
 	} {
 		if bound.value < bound.low || bound.value > bound.high {
 			return errors.New("a Soar advanced setting is outside its supported range; reset to the Balanced preset")
@@ -456,13 +456,37 @@ func probeResolver(ctx context.Context, cfg config, resolver string, roots *x509
 		return false
 	}
 	defer client.Close()
+	// Stage 1: wait briefly for an authenticated session. Most dead
+	// resolvers fail here, so they never pay for a full HTTPS transfer.
+	establishDeadline := time.Now().Add(8 * time.Second)
+	for !client.Established() {
+		if ctx.Err() != nil || time.Now().After(establishDeadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Stage 2: prove real HTTPS transfer through this resolver.
 	return startupHTTPS(ctx, client.DialContext, roots) == nil
 }
 
-func scan(ctx context.Context, cfg config, resolvers []string) error {
+// scan streams resolvers from disk through a bounded worker pool; memory
+// stays flat for multi-million inputs and results are emitted as they
+// complete. Progress lines are throttled to the heartbeat.
+func scan(ctx context.Context, cfg config, resolverPath string) error {
 	ctx, cancel := context.WithCancel(ctx)
-	var completed, valid int
-	var progressLock sync.Mutex
+	defer cancel()
+	file, err := os.Open(resolverPath)
+	if err != nil {
+		return errors.New("resolver file could not be opened")
+	}
+	defer file.Close()
+	var completed, valid atomic.Int64
+	var printLock sync.Mutex
+	emit := func(format string, args ...any) {
+		printLock.Lock()
+		fmt.Printf(format, args...)
+		printLock.Unlock()
+	}
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
@@ -473,49 +497,72 @@ func scan(ctx context.Context, cfg config, resolvers []string) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				progressLock.Lock()
-				fmt.Printf("WD_PROGRESS phase=probing completed=%d total=%d valid=%d rejected=%d percent=%d\n", completed, len(resolvers), valid, completed-valid, completed*100/max(len(resolvers), 1))
-				progressLock.Unlock()
+				done, ok := completed.Load(), valid.Load()
+				emit("WD_PROGRESS phase=probing completed=%d total=0 valid=%d rejected=%d percent=0\n", done, ok, done-ok)
 			}
 		}
 	}()
-	defer func() { cancel(); <-heartbeatDone }()
-	work := make(chan string)
+	workers := min(max(cfg.Soar.DiscoveryConcurrency, 1), 64)
+	work := make(chan string, workers*4)
 	var wg sync.WaitGroup
-	for range min(cfg.Soar.DiscoveryConcurrency, 8) {
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for resolver := range work {
-				probeCtx, cancel := context.WithTimeout(ctx, time.Duration(min(cfg.Soar.DialTimeoutSeconds, 30))*time.Second)
+				probeCtx, probeCancel := context.WithTimeout(ctx, time.Duration(min(cfg.Soar.DialTimeoutSeconds, 30))*time.Second)
 				accepted := probeResolver(probeCtx, cfg, resolver, nil)
-				cancel()
+				probeCancel()
 				event := "rejected"
-				progressLock.Lock()
 				if accepted {
 					event = "valid"
-					valid++
+					valid.Add(1)
 				}
-				completed++
-				fmt.Printf("WD_SCAN event=%s resolver=%s\n", event, resolver)
-				fmt.Printf("WD_PROGRESS phase=probing completed=%d total=%d valid=%d rejected=%d percent=%d\n", completed, len(resolvers), valid, completed-valid, completed*100/max(len(resolvers), 1))
-				progressLock.Unlock()
+				completed.Add(1)
+				emit("WD_SCAN event=%s resolver=%s\n", event, resolver)
 			}
 		}()
 	}
-	for _, resolver := range resolvers {
-		select {
-		case work <- resolver:
-		case <-ctx.Done():
-			close(work)
-			wg.Wait()
-			return ctx.Err()
+	seen := map[string]struct{}{}
+	scanner := bufio.NewScanner(bufio.NewReaderSize(file, 64*1024))
+	scanner.Buffer(make([]byte, 1024), 64*1024)
+	var feedErr error
+feed:
+	for scanner.Scan() {
+		line := strings.TrimSpace(strings.SplitN(scanner.Text(), "#", 2)[0])
+		if line == "" {
+			continue
 		}
+		addr, ok := normalizedResolver(line)
+		if !ok {
+			feedErr = errors.New("resolver file must contain one IP or IP:port per line")
+			break
+		}
+		if _, exists := seen[addr]; exists {
+			continue
+		}
+		// Bounded dedup: chunk files from the desktop are already
+		// deduplicated; cap the set so a raw huge file cannot grow RAM.
+		if len(seen) < 1<<20 {
+			seen[addr] = struct{}{}
+		}
+		select {
+		case work <- addr:
+		case <-ctx.Done():
+			feedErr = ctx.Err()
+			break feed
+		}
+	}
+	if feedErr == nil {
+		feedErr = scanner.Err()
 	}
 	close(work)
 	wg.Wait()
-	fmt.Printf("WD_SCAN event=complete total=%d valid=%d rejected=%d\n", len(resolvers), valid, len(resolvers)-valid)
-	return nil
+	cancel()
+	<-heartbeatDone
+	done, ok := completed.Load(), valid.Load()
+	emit("WD_SCAN event=complete total=%d valid=%d rejected=%d\n", done, ok, done-ok)
+	return feedErr
 }
 
 func run(ctx context.Context, args []string) error {
@@ -551,12 +598,12 @@ func run(ctx context.Context, args []string) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	if *scanOnly {
+		return scan(ctx, cfg, *resolverFile)
+	}
 	resolvers, err := loadResolvers(*resolverFile)
 	if err != nil {
 		return err
-	}
-	if *scanOnly {
-		return scan(ctx, cfg, resolvers)
 	}
 	if len(resolvers) == 0 && !cfg.Soar.Discovery {
 		return errors.New("add resolvers or enable Soar discovery")

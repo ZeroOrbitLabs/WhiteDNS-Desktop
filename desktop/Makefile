@@ -76,7 +76,7 @@ $(error --version requires a value; use `make all -- --version 1.1.4`)
 endif
 endif
 
-.PHONY: help deps frontend-deps tidy dev build build-mac build-windows build-linux build-all all check-linux-builder frontend-build backend-build prepare-package prepare-macos-go-env prepare-embedded-client prepare-embedded-macos-clients prepare-embedded-core prepare-embedded-platform prepare-embedded-platforms prepare-embedded-macos-cores macos-app-bundle validate-version package package-mac package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all stage-artifacts archive-artifacts package-helper package-assets test test-backend test-frontend test-masterdns test-stormdns test-cottendns dns-clients masterdns-client masterdns-client-target cottendns-client cottendns-client-target stormdns-client stormdns-client-target stormdns-client-darwin-amd64 stormdns-client-darwin-arm64 stormdns-client-windows-amd64 stormdns-client-linux-amd64 xray-core xray-core-all xray-core-target singbox-core singbox-core-all singbox-core-target clean --version
+.PHONY: help deps frontend-deps tidy dev build build-mac build-windows build-linux build-all all check-linux-builder frontend-build backend-build prepare-package prepare-macos-go-env prepare-embedded-client prepare-embedded-macos-clients prepare-embedded-core prepare-embedded-platform prepare-embedded-platforms prepare-embedded-macos-cores macos-app-bundle validate-version package package-mac package-mac-dmg package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all stage-artifacts archive-artifacts package-helper package-assets test test-backend test-frontend test-masterdns test-stormdns test-cottendns dns-clients masterdns-client masterdns-client-target cottendns-client cottendns-client-target stormdns-client stormdns-client-target stormdns-client-darwin-amd64 stormdns-client-darwin-arm64 stormdns-client-windows-amd64 stormdns-client-linux-amd64 xray-core xray-core-all xray-core-target singbox-core singbox-core-all singbox-core-target clean --version
 ifneq ($(VERSION_FROM_ARGS),)
 .PHONY: $(VERSION_FROM_ARGS)
 endif
@@ -346,6 +346,22 @@ package-mac: validate-version prepare-macos-go-env frontend-build
 	esac
 	$(MAKE) macos-app-bundle
 	$(MAKE) package-assets
+
+# Unsigned universal (arm64 + amd64) DMG, like previous fork releases.
+package-mac-dmg:
+	$(MAKE) package-mac MACOS_PLATFORMS=darwin/universal MACOS_CLIENT_ARCH=arm64
+	@set -e; \
+	app="build/bin/$(APP_NAME).app"; \
+	lipo -info "$$app/Contents/MacOS/$(APP_NAME)"; \
+	lipo -info "$$app/Contents/MacOS/$(APP_NAME)" | grep -q x86_64; \
+	lipo -info "$$app/Contents/MacOS/$(APP_NAME)" | grep -q arm64; \
+	rm -rf build/dmg-root; mkdir -p build/dmg-root build/releases; \
+	cp -R "$$app" build/dmg-root/; \
+	ln -s /Applications build/dmg-root/Applications; \
+	dmg="build/releases/$(RELEASE_ASSET_PREFIX)-$(APP_VERSION)-macos-universal.dmg"; \
+	hdiutil create -volname "$(APP_NAME)" -srcfolder build/dmg-root -ov -format UDZO "$$dmg"; \
+	hdiutil verify "$$dmg"; \
+	ls -lh "$$dmg"
 
 macos-app-bundle:
 	mkdir -p "$(MACOS_APP_BIN_DIR)" "$(MACOS_APP_RESOURCES_DIR)"

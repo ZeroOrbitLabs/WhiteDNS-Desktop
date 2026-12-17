@@ -19,64 +19,81 @@ type connectedScannerProgress struct {
 	lastLogAt   time.Time
 }
 
+func (p *connectedScannerProgress) addTotal(n int) {
+	p.mu.Lock()
+	p.total += n
+	p.mu.Unlock()
+}
+
 func (c *Client) runConnectedResolverScan(ctx context.Context) error {
 	if c == nil || c.scannerInputPath == "" {
 		return nil
 	}
-	resolvers, _, err := config.LoadClientResolvers(c.scannerInputPath)
-	if err != nil {
-		return err
-	}
-	connections := c.buildScannerConnections(resolvers)
-	c.logConnectedScannerStarted(len(connections))
-	if len(connections) == 0 {
-		c.logConnectedScannerState(0, 0, 0, 0, nil)
-		return nil
-	}
-
+	// Stream the input in bounded chunks: a multi-million resolver list
+	// must never materialize as one connections slice or job queue.
+	// Input is normalized/deduplicated by the desktop caller, so
+	// per-chunk dedup in buildScannerConnections is sufficient.
 	c.resetScannerReportSeen()
 	c.scannerReportActive.Store(true)
 	defer c.scannerReportActive.Store(false)
-
 	uploadCaps := c.precomputeUploadCaps()
-	workerCount := min(max(1, c.cfg.MTUTestParallelism), len(connections))
-	progress := &connectedScannerProgress{total: len(connections)}
 	counters := &mtuScanCounters{}
-	c.logMTUStart(workerCount)
-	c.logConnectedScannerState(len(connections), 0, 0, 0, nil)
-
-	jobs := make(chan int, mtuJobBufferSize(workerCount, len(connections)))
-	var wg sync.WaitGroup
-	for i := 0; i < workerCount; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				if !c.waitIfMTUScanPaused(ctx) {
-					return
-				}
-				conn := &connections[idx]
-				c.runConnectionMTUTest(ctx, conn, idx+1, len(connections), uploadCaps[conn.Domain], counters)
-				progress.record(c, *conn)
-			}
-		}()
-	}
-	for idx := range connections {
-		select {
-		case <-ctx.Done():
-			close(jobs)
-			wg.Wait()
-			progress.log(c, true)
+	progress := &connectedScannerProgress{}
+	started := false
+	err := config.StreamClientResolvers(c.scannerInputPath, 8192, func(resolvers []config.ResolverAddress) error {
+		connections := c.buildScannerConnections(resolvers)
+		if len(connections) == 0 {
 			return nil
-		case jobs <- idx:
 		}
+		if !started {
+			started = true
+			// Total is unknown while streaming; progress lines carry
+			// the cumulative total as chunks are added.
+			c.logConnectedScannerStarted(0)
+			c.logMTUStart(min(max(1, c.cfg.MTUTestParallelism), len(connections)))
+		}
+		progress.addTotal(len(connections))
+		workerCount := min(max(1, c.cfg.MTUTestParallelism), len(connections))
+		jobs := make(chan int, mtuJobBufferSize(workerCount, len(connections)))
+		var wg sync.WaitGroup
+		for i := 0; i < workerCount; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					if !c.waitIfMTUScanPaused(ctx) {
+						return
+					}
+					conn := &connections[idx]
+					c.runConnectionMTUTest(ctx, conn, idx+1, len(connections), uploadCaps[conn.Domain], counters)
+					progress.record(c, *conn)
+				}
+			}()
+		}
+	feed:
+		for idx := range connections {
+			select {
+			case <-ctx.Done():
+				break feed
+			case jobs <- idx:
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		return ctx.Err()
+	})
+	if !started && err == nil {
+		c.logConnectedScannerStarted(0)
+		c.logConnectedScannerState(0, 0, 0, 0, nil)
+	} else if started {
+		progress.log(c, true)
 	}
-	close(jobs)
-	wg.Wait()
-	progress.log(c, true)
+	if err != nil && ctx.Err() == nil {
+		return err
+	}
 	return nil
 }
 

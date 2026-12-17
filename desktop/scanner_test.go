@@ -142,8 +142,8 @@ func TestValidatorRangeEndpointsExpandCIDR(t *testing.T) {
 	if count != 2097150 {
 		t.Fatalf("expected /11 endpoint count 2097150, got %d", count)
 	}
-	if _, err := validatorRangeEndpointCount([]string{"5.64.0.0/10"}, []int{443}); err == nil {
-		t.Fatal("expected /10 to exceed the 4 million endpoint cap")
+	if _, err := validatorRangeEndpointCount([]string{"5.0.0.0/8"}, []int{443}); err == nil {
+		t.Fatal("expected /8 to exceed the 15 million endpoint cap")
 	}
 	endpoints, err := validatorEndpointsFromRanges([]string{"203.0.113.0/30"}, []int{443, 8443}, "example.com")
 	if err != nil {

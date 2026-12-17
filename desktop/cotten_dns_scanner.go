@@ -76,21 +76,46 @@ func (a *App) startCottenDNSScanner(connection model.ConnectionProfile, inputPat
 
 func (a *App) runNativeDNSScanner(ctx context.Context, runID int64, bin, configFile, inputPath, runtimeDir, engine string) {
 	defer os.RemoveAll(runtimeDir)
+	// Stream the input in bounded chunks so the engine never holds a
+	// multi-million resolver list in memory. Results accumulate in the
+	// scanner results file; counters carry across chunks.
+	offset := 0
+	err := streamScannerInputChunks(inputPath, scannerChunkSize, func(chunkPath string, count int) error {
+		a.scannerMu.Lock()
+		a.scannerChunked = true
+		a.scannerChunkOffset = offset
+		a.scannerChunkValidBase = a.scannerState.Valid
+		a.scannerChunkRejectedBase = a.scannerState.Rejected
+		a.scannerMu.Unlock()
+		runErr := a.runNativeDNSScannerChunk(ctx, runID, bin, configFile, chunkPath, runtimeDir)
+		offset += count
+		return runErr
+	})
+	a.scannerMu.Lock()
+	if a.scannerRunID == runID { a.scannerChunked = false; a.scannerChunkOffset = 0; a.scannerChunkValidBase = 0; a.scannerChunkRejectedBase = 0 }
+	a.scannerMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		a.finishDNSScannerRun(runID, model.ScannerCancelled, "DNS scanner cancelled")
+	case err != nil:
+		a.finishDNSScannerRun(runID, model.ScannerFailed, err.Error())
+	default:
+		a.finishDNSScannerRun(runID, model.ScannerCompleted, dnsEngineDisplayName(engine)+" resolver scan completed")
+	}
+}
+
+func (a *App) runNativeDNSScannerChunk(ctx context.Context, runID int64, bin, configFile, inputPath, runtimeDir string) error {
 	cmd := exec.CommandContext(ctx, bin, "-config", configFile, "-resolvers", inputPath, "-scan-only")
 	hideConsoleWindow(cmd)
 	cmd.Dir = runtimeDir
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		a.finishDNSScannerRun(runID, model.ScannerFailed, err.Error())
-		return
+		return err
 	}
 	cmd.Stderr = cmd.Stdout
 	if err = cmd.Start(); err != nil {
-		a.finishDNSScannerRun(runID, model.ScannerFailed, err.Error())
-		return
+		return err
 	}
-	// Drain telemetry before Wait closes the pipe, including the final results
-	// of short scan-only processes.
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 1024), 1024*1024)
 	for scanner.Scan() {
@@ -98,15 +123,8 @@ func (a *App) runNativeDNSScanner(ctx context.Context, runID int64, bin, configF
 	}
 	if scanner.Err() != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("DNS scanner output could not be read")
 	}
-	err = cmd.Wait()
-	if ctx.Err() != nil {
-		a.finishDNSScannerRun(runID, model.ScannerCancelled, "DNS scanner cancelled")
-	} else if scanner.Err() != nil {
-		a.finishDNSScannerRun(runID, model.ScannerFailed, "DNS scanner output could not be read")
-	} else if err != nil {
-		a.finishDNSScannerRun(runID, model.ScannerFailed, err.Error())
-	} else {
-		a.finishDNSScannerRun(runID, model.ScannerCompleted, dnsEngineDisplayName(engine)+" resolver scan completed")
-	}
+	return cmd.Wait()
 }
