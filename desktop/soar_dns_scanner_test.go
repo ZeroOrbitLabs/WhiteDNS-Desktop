@@ -128,7 +128,7 @@ func TestSoarScannerRunsDedicatedHelperPersistsResultsAndCancels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if started.Phase != "probing" || started.ScanParallel != 8 {
+			if started.Phase != "probing" || started.ScanParallel != 64 {
 				t.Fatalf("wrong initial state: %+v", started)
 			}
 			app.scannerMu.Lock()
