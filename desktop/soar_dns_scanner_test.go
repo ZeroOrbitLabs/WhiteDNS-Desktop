@@ -187,7 +187,7 @@ func main(){
  raw,e:=os.ReadFile(*c); if e!=nil{panic(e)}
  var cfg struct{ Zone string; Key string ` + "`json:\"server_public_key\"`" + `; Soar struct{ Discovery bool; DiscoveryConcurrency int } }
  if e=json.Unmarshal(raw,&cfg);e!=nil{panic("expected Soar JSON, not MasterDNS TOML")}
- if cfg.Zone!="scan.example.org"||cfg.Key==""||cfg.Soar.Discovery||cfg.Soar.DiscoveryConcurrency!=8{panic("wrong Soar settings")}
+ if cfg.Zone!="scan.example.org"||cfg.Key==""||cfg.Soar.Discovery||cfg.Soar.DiscoveryConcurrency!=64{panic("wrong Soar settings")}
  input,e:=os.ReadFile(*r);if e!=nil||string(input)!="192.0.2.53:5353\n198.51.100.53\n"{panic("wrong scan input")}
  fmt.Println("WD_SCAN event=valid resolver=192.0.2.53:5353")
  fmt.Println("WD_PROGRESS phase=probing completed=1 total=2 valid=1 rejected=0 percent=50")
