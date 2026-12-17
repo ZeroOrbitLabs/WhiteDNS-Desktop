@@ -318,7 +318,7 @@ prepare-embedded-macos-cores:
 	$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH="$(MACOS_CLIENT_ARCH)"
 
 package-mac: validate-version prepare-macos-go-env frontend-build
-	@case "$(MACOS_PLATFORMS)" in \
+	@case "darwin/universal" in \
 		*universal*) \
 			$(MAKE) prepare-embedded-client TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
 			$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
@@ -346,6 +346,7 @@ package-mac: validate-version prepare-macos-go-env frontend-build
 	esac
 	$(MAKE) macos-app-bundle
 	$(MAKE) package-assets
+	@set -e; rm -rf build/dmg-root; mkdir -p build/dmg-root build/releases; cp -R "build/bin/$(APP_NAME).app" build/dmg-root/; ln -s /Applications build/dmg-root/Applications; dmg="build/releases/$(RELEASE_ASSET_PREFIX)-$(APP_VERSION)-macos-universal.dmg"; hdiutil create -volname "$(APP_NAME)" -srcfolder build/dmg-root -ov -format UDZO "$$dmg"; hdiutil verify "$$dmg"; cp "$$dmg" "$(MACOS_APP_RESOURCES_DIR)/"; lipo -info "build/bin/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)"; ls -lh "$$dmg"
 
 # Unsigned universal (arm64 + amd64) DMG, like previous fork releases.
 package-mac-dmg:
