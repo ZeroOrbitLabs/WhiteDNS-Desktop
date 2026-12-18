@@ -100,3 +100,8 @@ Select a CottenDNS connection and a CottenDNS settings profile. Open **Settings 
 - UDP, TCP and automatic UDP/TCP selection apply to actual tunnel connections and Max resolver scanning. Encrypted DNS, padding, standby domains, discovery and query shaping remain optional.
 - Scans show testing and verified DNS paths. Max connection readiness waits for the core's authenticated tunnel-transfer marker.
 - Max options stay inside CottenDNS. The current main Soar engine, subscriptions and other engine controls remain available.
+
+## Contributors
+
+- **Muse** — implementation, debugging, tests, and release engineering for this fork.
+- **Claude** — independent code review and correctness confirmation (final verdict: GO for desktop-v1.4.13).
