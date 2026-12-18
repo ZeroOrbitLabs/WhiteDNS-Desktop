@@ -15,14 +15,16 @@ Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 - **Fixed connected scans building every connection in RAM**: MasterDNS and StormDNS connected scans are chunked (8,192 at a time) with cumulative progress.
 - **Fixed the universal macOS CI verify step** failing on a missing `cottendns-client-darwin-amd64` helper: amd64 helpers are preserved across the arm64 build and both architectures are verified.
 - **Single universal macOS build**: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, published with `SHA256SUMS.txt` so downloads can be verified.
+- **Linux and Windows builds added to the same release**: Windows x64 and Windows ARM64 (Windows on ARM) ZIPs; Linux amd64 and arm64 tar.gz, .deb and .rpm packages, plus an amd64 AppImage and an Arch Linux package. Windows packages are cross-built on Linux CI runners instead of waiting for scarce macOS runners.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list of changes and bug fixes.
 
 ## Download and subscriptions
 
-Download the official [latest desktop release](https://github.com/WhiteDNS/WhiteDNS-Desktop/releases/latest).
+Download the official [desktop-v1.4.13 release](https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases/tag/desktop-v1.4.13).
 Use the Windows x64 ZIP on ordinary Intel/AMD PCs; Windows ARM64 is for Windows on ARM.
-macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD and ARM64.
+macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD (tar.gz, .deb, .rpm, AppImage, Arch) and ARM64 (tar.gz, .deb, .rpm).
+Verify any download against `SHA256SUMS.txt` in the same release.
 
 To use a WhiteDNS Soar panel account:
 
