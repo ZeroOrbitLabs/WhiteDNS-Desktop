@@ -69,11 +69,16 @@ func TestScannerRequiresHTTPSRatherThanOnlyAuthentication(t *testing.T) {
 	resolver := client.PathStats()[0].Resolver
 	roots := x509.NewCertPool()
 	roots.AddCert(origin.Certificate())
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Each probe gets its own budget: sharing one short context made the
+	// valid probe fail on slow CI runners when session establishment plus
+	// the TLS handshake together exceeded it.
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if !probeResolver(ctx, cfg, resolver, roots) {
 		t.Fatal("valid HTTPS resolver rejected")
 	}
+	ctx, cancel = context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
 	if probeResolver(ctx, cfg, resolver, x509.NewCertPool()) {
 		t.Fatal("scanner accepted a path without trusted HTTPS")
 	}
