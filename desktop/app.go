@@ -1192,6 +1192,10 @@ func (a *App) handleProgress(progress model.ConnectionProgress) {
 		a.mu.Unlock()
 		return
 	}
+	if a.state.Runtime.Progress == progress {
+		a.mu.Unlock()
+		return
+	}
 	a.state.Runtime.Progress = progress
 	runtimeState := a.state.Runtime
 	a.mu.Unlock()

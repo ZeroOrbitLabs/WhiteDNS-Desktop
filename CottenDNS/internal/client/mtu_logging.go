@@ -67,6 +67,7 @@ func (c *Client) logMTUProgress(counters *mtuScanCounters, total int) {
 	if !c.shouldLogMTUProgress(completed, total, percent) {
 		return
 	}
+	c.logResolverRuntimeState()
 	c.logConnectionProgress(
 		"mtu",
 		percent,

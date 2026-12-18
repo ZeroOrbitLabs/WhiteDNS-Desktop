@@ -30,8 +30,8 @@ type SoarSettings struct {
 }
 
 func DefaultSoarSettings() SoarSettings {
-	return SoarSettings{Transport: "auto", Discovery: true, Country: "IR", DiscoveryWant: 2,
-		DiscoveryConcurrency: 2, DiscoveryPaceMs: 1000, SafeQName: 101, MaxQName: 253,
+	return SoarSettings{Transport: "auto", Discovery: true, Country: "IR", DiscoveryWant: 16,
+		DiscoveryConcurrency: 16, DiscoveryPaceMs: 20, SafeQName: 101, MaxQName: 253,
 		MaxAnswer: 1232, HoldMs: 500, MaxInflight: 128, MaxPathWindow: 32, MaxStreams: 128,
 		StreamWindowKiB: 256, SendBufferKiB: 64, SessionIdleSeconds: 90, DialTimeoutSeconds: 90}
 }
@@ -41,6 +41,11 @@ func (s *SoarSettings) UnmarshalJSON(raw []byte) error {
 	value := plain(DefaultSoarSettings())
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return err
+	}
+	// Migration floor: profiles saved with the old 2/2/1000 defaults tried
+	// too few discovery candidates to connect; upgrade exactly that triple.
+	if value.DiscoveryWant == 2 && value.DiscoveryConcurrency == 2 && value.DiscoveryPaceMs == 1000 {
+		value.DiscoveryWant, value.DiscoveryConcurrency, value.DiscoveryPaceMs = 16, 16, 20
 	}
 	*s = SoarSettings(value)
 	return nil
@@ -57,7 +62,7 @@ func (s SoarSettings) Validate() error {
 		{o.SafeQName, 101, 253}, {o.MaxQName, o.SafeQName, 253}, {o.MaxAnswer, 512, 1232},
 		{o.HoldMs, 100, 1500}, {o.MaxInflight, 8, 1024}, {o.MaxPathWindow, 2, 128}, {o.MaxStreams, 8, 256},
 		{o.StreamWindowKiB, 64, 1024}, {o.SendBufferKiB, 32, 1024}, {o.SessionIdleSeconds, 15, 110},
-		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 64}, {o.DiscoveryPaceMs, 100, 5000},
+		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 64}, {o.DiscoveryPaceMs, 20, 5000},
 	} {
 		if bound.value < bound.low || bound.value > bound.high {
 			return errors.New("a Soar advanced setting is outside its supported range; reset to the Automatic preset")

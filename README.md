@@ -8,6 +8,13 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.14
+
+- **Main page no longer shows 0 valid resolvers** while CottenDNS MTU testing is finding them; live progress counts, real standby list, and empty heartbeats cannot erase a known pool.
+- **Soar log spam fixed**: deduplicated telemetry with true counts; machine lines stay out of the user log.
+- **No more infinite session 90% hang**: progress-aware startup deadline with a clear failure message.
+- **Scan limits aligned at 15,000,000**: UI range cap and CIDR prefix expansion now match the backend budget.
+
 ## What's new in desktop-v1.4.13
 
 - **Fixed the resolver scanner hanging above ~40,000 IPs**: resolver lists now scan smoothly up to **15,000,000 IPs** with bounded memory (external on-disk deduplication, chunked execution, throttled progress), even if a scan takes hours.
@@ -15,16 +22,14 @@ Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 - **Fixed connected scans building every connection in RAM**: MasterDNS and StormDNS connected scans are chunked (8,192 at a time) with cumulative progress.
 - **Fixed the universal macOS CI verify step** failing on a missing `cottendns-client-darwin-amd64` helper: amd64 helpers are preserved across the arm64 build and both architectures are verified.
 - **Single universal macOS build**: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, published with `SHA256SUMS.txt` so downloads can be verified.
-- **Linux and Windows builds added to the same release**: Windows x64 and Windows ARM64 (Windows on ARM) ZIPs; Linux amd64 and arm64 tar.gz, .deb and .rpm packages, plus an amd64 AppImage and an Arch Linux package. Windows packages are cross-built on Linux CI runners instead of waiting for scarce macOS runners.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list of changes and bug fixes.
 
 ## Download and subscriptions
 
-Download the official [desktop-v1.4.13 release](https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases/tag/desktop-v1.4.13).
+Download the official [latest desktop release](https://github.com/WhiteDNS/WhiteDNS-Desktop/releases/latest).
 Use the Windows x64 ZIP on ordinary Intel/AMD PCs; Windows ARM64 is for Windows on ARM.
-macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD (tar.gz, .deb, .rpm, AppImage, Arch) and ARM64 (tar.gz, .deb, .rpm).
-Verify any download against `SHA256SUMS.txt` in the same release.
+macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD and ARM64.
 
 To use a WhiteDNS Soar panel account:
 
@@ -105,6 +110,5 @@ Select a CottenDNS connection and a CottenDNS settings profile. Open **Settings 
 
 ## Contributors
 
-- **[@ZeroOrbitLabs](https://github.com/ZeroOrbitLabs)** — project owner and maintainer of this fork.
 - **Muse** — implementation, debugging, tests, and release engineering for this fork.
 - **Claude** — independent code review and correctness confirmation (final verdict: GO for desktop-v1.4.13).

@@ -203,7 +203,7 @@ const resolverPreviewPageSize = 10000;
 const defaultValidatorPort = 53;
 const defaultValidatorRangePorts = [443, 2053, 2083, 2087, 2096, 8443];
 const defaultValidatorRangeCSVName = "filtered_ipv4.csv";
-const maxValidatorSelectedRangeHosts = 4000000;
+const maxValidatorSelectedRangeHosts = 15000000;
 const defaultValidatorWorkers = 128;
 const maxValidatorWorkers = 2048;
 const errorToastTTLMS = 6000;
@@ -1788,7 +1788,7 @@ function DashboardPage({
   const standbyResolverSource = resolverHealthLive ? runtime.resolverState.standbyResolvers || [] : [];
   const resolverDetailSource = resolverHealthLive ? runtime.resolverState.resolverDetails || [] : [];
   const activeResolverCount = resolverHealthLive ? resolverRuntimeCount(activeResolverSource, runtime.resolverState.activeCount) : 0;
-  const validResolverCount = resolverHealthLive ? resolverRuntimeCount(validResolverSource, runtime.resolverState.validCount) : 0;
+  const validResolverCount = resolverHealthLive ? Math.max(resolverRuntimeCount(validResolverSource, runtime.resolverState.validCount), (runtime.progress.phase === "mtu" || runtime.progress.phase === "selecting" || runtime.progress.phase === "session") ? runtime.progress.valid || 0 : 0) : 0;
   const standbyResolverCount = resolverHealthLive ? resolverRuntimeCount(standbyResolverSource, runtime.resolverState.standbyCount) : 0;
   const rejectedResolverCount = resolverHealthLive ? liveRejectedResolverCount(runtime) : 0;
   const activeResolversComplete = resolverRuntimeComplete(activeResolverSource, runtime.resolverState.activeCount, runtime.resolverState.activeComplete);
@@ -5367,7 +5367,7 @@ function ScannerPage({
   const selectedConnection = state.connectionProfiles.find((profile) => profile.id === connectionProfileId) || state.connectionProfiles[0];
   const cottenScan = normalizeImportType(selectedConnection?.importType) === "cottendns";
   const soarScan = normalizeImportType(selectedConnection?.importType) === "soar";
-  const maxScanParallel = soarScan ? 8 : 1000;
+  const maxScanParallel = soarScan ? 64 : 1000;
   const effectiveScanParallel = Math.max(1, Math.min(scanParallel, maxScanParallel));
   const connectionReady = Boolean(connectionDomains(selectedConnection).length && selectedConnection?.encryptionKey.trim());
   const progress = scanner.total > 0 ? Math.round((scanner.completed / scanner.total) * 100) : 0;
@@ -5510,7 +5510,7 @@ function ScannerPage({
                   </SelectContent>
                 </Select>
                 <FieldDescription>{connectionDomainSummary(selectedConnection) || "Domain required"}</FieldDescription>
-                {soarScan && <FieldDescription>Verifies each resolver with the Soar server public key and an HTTPS transfer. Up to 8 workers; cancel is available, pause is not supported.</FieldDescription>}
+                {soarScan && <FieldDescription>Verifies each resolver with the Soar server public key and an HTTPS transfer. Up to 64 workers; cancel is available, pause is not supported.</FieldDescription>}
                 {cottenScan && <FieldDescription>Uses the selected CottenDNS settings, including Normal/Max and DNS transport. Max Auto tests UDP and TCP independently.</FieldDescription>}
               </Field>
               <NumberField

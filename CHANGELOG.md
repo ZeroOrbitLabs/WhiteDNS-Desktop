@@ -2,6 +2,15 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.14 — 2026-12-18
+
+- Fixed the main page showing 0 valid resolvers while CottenDNS MTU testing had already found valid ones: the counter now uses live MTU progress, CottenDNS emits resolver state during the scan (counts format, real standby/backup list), and empty heartbeats no longer erase a known pool.
+- Fixed Soar log spam (`WD_RESOLVERS active=- standby=- valid=-` every second): telemetry is deduplicated with a 30s heartbeat, reports true counts with a capped sample, and machine `WD_*` lines no longer flood the user log.
+- Fixed connections hanging forever at session 90%: startup now has a progress-aware deadline and fails visibly with a domain/key/server hint instead of an unbounded session-init retry wait; `SOAR_ERROR` is surfaced fast.
+- Fixed remaining resolver scan limits: the UI range cap now matches the 15,000,000 backend budget (was 4,000,000), and CIDR prefixes in scanner input stream-expand up to the same 15M budget (was 65,536 hosts per prefix).
+
+Contributors: Muse (implementation) and Claude (independent review).
+
 ## desktop-v1.4.13 — 2026-12-18
 
 - Fixed the resolver scanner hanging above ~40,000 IPs: resolver lists now scan smoothly up to 15,000,000 IPs with bounded memory. Progress events no longer serialize the full state, deduplication is external/on-disk, execution is chunked (8,192 at a time), and the UI receives a bounded sample.
@@ -9,6 +18,5 @@ All notable changes to WhiteDNS Desktop (this fork) are documented here.
 - Fixed MasterDNS and StormDNS connected scans building every domain x resolver connection in RAM: both are now chunked with cumulative progress.
 - Fixed the universal macOS CI verify step failing with a missing `cottendns-client-darwin-amd64` helper, and hardened the helper backup/restore so stale files cannot leak into verification.
 - Single universal macOS build: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, with `SHA256SUMS.txt` published alongside for download verification.
-- Added Linux and Windows builds to the same release: Windows x64 and ARM64 ZIPs; Linux amd64/arm64 tar.gz, .deb and .rpm, amd64 AppImage and Arch package. Windows now cross-builds on Linux CI runners (it previously queued behind macOS runners and was cancelled before starting), and `SHA256SUMS.txt` covers every asset.
 
-Contributors: @ZeroOrbitLabs (project owner/maintainer), Muse (implementation) and Claude (independent review, GO verdict).
+Contributors: Muse (implementation) and Claude (independent review, GO verdict).

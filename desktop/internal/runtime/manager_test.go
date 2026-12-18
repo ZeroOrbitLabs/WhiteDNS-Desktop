@@ -430,8 +430,8 @@ func TestManagerSuppressesBenignLocalProxyAbortLogs(t *testing.T) {
 			t.Fatalf("benign local proxy abort should not be emitted: %q", line)
 		}
 	}
-	if !slices.Contains(logs, "WD_PROGRESS phase=starting percent=5") {
-		t.Fatalf("expected normal progress log to remain visible: %#v", logs)
+	if slices.Contains(logs, "WD_PROGRESS phase=starting percent=5") {
+		t.Fatalf("machine WD_PROGRESS line must not reach user log: %#v", logs)
 	}
 	if !slices.Contains(logs, "+0330 2026-05-26 08:27:34 ERROR [2572145834 1.51s] connection: real upstream failure") {
 		t.Fatalf("expected real xray error to remain visible: %#v", logs)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -126,6 +127,8 @@ type activeProcess struct {
 	desktopReady            bool
 	lastProgress            model.ConnectionProgress
 	progressChangedAt       time.Time
+	sessionStartedAt        time.Time
+	connectedSeen           bool
 	tunnelReady             chan struct{}
 	tunnelReadyOnce         sync.Once
 	cottenMaxStartup        bool
@@ -889,6 +892,7 @@ func (m *Manager) waitForPort(ctx context.Context, host string, port int, active
 
 	address := net.JoinHostPort(host, fmt.Sprintf("%d", port))
 	m.debugLogf(active.debugLogs, "Debug Desktop waiting for local port: address=%s", address)
+	waitStarted := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -909,6 +913,9 @@ func (m *Manager) waitForPort(ctx context.Context, host string, port int, active
 			}
 			if m.startupReadinessFailed(active) {
 				return fmt.Errorf("proxy port did not open at %s", address)
+			}
+			if m.startupWaitExpired(active, waitStarted, time.Now()) {
+				return fmt.Errorf("proxy port did not open at %s: startup timed out waiting for session (check domain, key and server)", address)
 			}
 		}
 	}
@@ -937,6 +944,29 @@ func (m *Manager) startupReadinessFailed(active *activeProcess) bool {
 		return true
 	}
 	return startupReadinessStalled(time.Now(), targetUnavailableAt, progressChangedAt, m.options.StartTimeout)
+}
+
+// startupWaitExpired bounds the port wait: MTU scans may run long while
+// progress keeps changing, but a session phase with no progress change
+// (unbounded session-init retry) must fail visibly instead of hanging.
+func (m *Manager) startupWaitExpired(active *activeProcess, started, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != active || !active.progressSeen {
+		return false
+	}
+	if active.lastProgress.Phase != "session" {
+		return false
+	}
+	stall := m.options.StartTimeout * 4
+	if stall <= 0 {
+		stall = 3 * time.Minute
+	}
+	since := active.sessionStartedAt
+	if since.IsZero() {
+		since = started
+	}
+	return !now.Before(since.Add(stall))
 }
 
 func startupMTUScanInProgress(progress model.ConnectionProgress) bool {
@@ -990,7 +1020,7 @@ func stormDNSReadinessError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
-	if strings.Contains(err.Error(), "proxy port did not open") {
+	if strings.Contains(err.Error(), "proxy port did not open") && !strings.Contains(err.Error(), "startup timed out") {
 		return errors.New(targetServerUnavailableMessage)
 	}
 	return err
@@ -1004,7 +1034,7 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 		return
 	}
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 1024), 1024*1024)
+	scanner.Buffer(make([]byte, 1024), 8*1024*1024)
 	for scanner.Scan() {
 		line := storm.CleanLogLine(scanner.Text())
 		if line == "" {
@@ -1022,6 +1052,7 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 			)
 			m.recordProgress(active, progress)
 			m.progress(m.desktopProgress(active, progress))
+			continue
 		}
 		if resolvers, ok := storm.ParseResolverState(line); ok {
 			m.debugLogf(active.debugLogs,
@@ -1036,6 +1067,7 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 				len(resolvers.ResolverDetails),
 			)
 			m.recordResolverState(active, resolvers)
+			continue
 		}
 		if stats, ok := storm.ParseTrafficStats(line); ok {
 			m.recordLogTrafficStats(active, stats)
@@ -1054,13 +1086,19 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 				m.markTargetUnavailable(active, false)
 			}
 		}
-		if storm.IsTargetServerUnavailableLog(line) {
+		if storm.IsTargetServerUnavailableLog(line) || strings.HasPrefix(line, "SOAR_ERROR: no authenticated DNS tunnel") {
 			m.notifyTargetUnavailable(active)
 		}
 		if storm.IsBenignLocalProxyAbortLog(line) {
 			continue
 		}
 		m.log(line)
+	}
+	if err := scanner.Err(); err != nil {
+		if m.isActive(active) {
+			m.log(fmt.Sprintf("Runtime log reader stopped: %v", err))
+		}
+		_, _ = io.Copy(io.Discard, reader)
 	}
 }
 
@@ -1153,6 +1191,17 @@ func (m *Manager) updateMTUResolverState(active *activeProcess, state model.Reso
 
 func (m *Manager) recordResolverState(active *activeProcess, state model.ResolverRuntimeState) {
 	active.resolverStateMu.Lock()
+	if active.hasLastResolverState && resolverRuntimeStateEqual(active.lastResolverState, state) {
+		active.resolverStateMu.Unlock()
+		return
+	}
+	if !active.connectedSeen && active.hasLastResolverState && state.ValidCount == 0 && state.ActiveCount == 0 &&
+		(active.lastResolverState.ValidCount > 0 || active.lastResolverState.ActiveCount > 0) {
+		// An empty heartbeat (e.g. Soar before verification, legacy Cotten
+		// before finalize) must not erase a known non-zero pool.
+		active.resolverStateMu.Unlock()
+		return
+	}
 	active.lastResolverState = state
 	active.hasLastResolverState = true
 	if !resolverRuntimeStateComplete(state) {
@@ -1297,6 +1346,15 @@ func (m *Manager) recordProgress(active *activeProcess, progress model.Connectio
 		if !active.progressSeen || connectionProgressChanged(active.lastProgress, progress) {
 			active.progressChangedAt = now
 		}
+		if progress.Phase == "connected" {
+			active.connectedSeen = true
+		}
+		if progress.Phase == "session" && active.sessionStartedAt.IsZero() {
+			active.sessionStartedAt = now
+		}
+		if progress.Phase != "session" && progress.Phase != "connected" {
+			active.sessionStartedAt = time.Time{}
+		}
 		active.progressSeen = true
 		active.lastProgress = progress
 	}
@@ -1366,6 +1424,9 @@ func (m *Manager) recordSessionInitProgress(active *activeProcess, retry bool) (
 	}
 	if !active.progressSeen || connectionProgressChanged(active.lastProgress, progress) {
 		active.progressChangedAt = now
+	}
+	if active.sessionStartedAt.IsZero() {
+		active.sessionStartedAt = now
 	}
 	active.progressSeen = true
 	active.lastProgress = progress

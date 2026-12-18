@@ -142,7 +142,7 @@ func TestSoarScannerUsesProfileTransportAndBoundedWorkersWithoutDiscovery(t *tes
 			t.Fatal("MasterDNS settings leaked into Soar scanner")
 		}
 	}
-	if !options.Discovery || options.DiscoveryConcurrency != 2 {
+	if !options.Discovery || options.DiscoveryConcurrency != 16 {
 		t.Fatal("scanner changed the saved profile's runtime discovery settings")
 	}
 	connection.EncryptionKey = "master-key"

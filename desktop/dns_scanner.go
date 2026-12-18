@@ -26,7 +26,7 @@ import (
 const (
 	defaultDNSScannerParallel  = 200
 	maxDNSScannerParallel      = 1000
-	maxDNSScannerRangeHosts    = 65536
+	maxDNSScannerRangeHosts    = 15000000
 	dnsScannerRuntimeDirName   = "dns-scanner"
 	dnsScannerInputDirName     = "scanner-inputs"
 	dnsScannerResultDirName    = "scanner-results"
@@ -1347,15 +1347,13 @@ func (a *App) normalizeScannerInputFile(sourcePath string) (scannerInputSummary,
 		scanner.Buffer(make([]byte, 1024), 1024*1024)
 		for scanner.Scan() {
 			for _, token := range scannerInputTokens(scanner.Text()) {
-				resolvers, ok := scannerResolversFromToken(token)
+				ok, err := emitScannerResolversFromToken(token, emit)
+				if err != nil {
+					return err
+				}
 				if !ok {
 					summary.Invalid++
 					continue
-				}
-				for _, resolver := range resolvers {
-					if err := emit(resolver); err != nil {
-						return err
-					}
 				}
 			}
 		}
@@ -1405,6 +1403,46 @@ func scannerInputTokens(line string) []string {
 		}
 	}
 	return tokens
+}
+
+// emitScannerResolversFromToken streams a token's resolvers (CIDR prefixes
+// up to the 15M scan budget) without materializing the expansion.
+func emitScannerResolversFromToken(token string, emit func(string) error) (bool, error) {
+	target, ok := scannerTargetWithoutPort(token)
+	if ok && strings.Contains(target, "/") {
+		prefix, err := netip.ParsePrefix(target)
+		if err != nil {
+			return false, nil
+		}
+		prefix = prefix.Masked()
+		count, ok := scannerUsableHostCount(prefix)
+		if !ok || count <= 0 || count > maxDNSScannerRangeHosts {
+			return false, nil
+		}
+		first, last := scannerHostRange(prefix)
+		if !first.IsValid() || !last.IsValid() {
+			return false, nil
+		}
+		for addr := first; ; addr = addr.Next() {
+			if err := emit(addr.Unmap().String()); err != nil {
+				return true, err
+			}
+			if addr == last {
+				break
+			}
+		}
+		return true, nil
+	}
+	resolvers, ok := scannerResolversFromToken(token)
+	if !ok {
+		return false, nil
+	}
+	for _, resolver := range resolvers {
+		if err := emit(resolver); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 func scannerResolversFromToken(token string) ([]string, bool) {
@@ -1476,7 +1514,9 @@ func scannerPortIsValid(raw string) bool {
 func expandScannerPrefix(prefix netip.Prefix) ([]string, bool) {
 	prefix = prefix.Masked()
 	count, ok := scannerUsableHostCount(prefix)
-	if !ok || count <= 0 || count > maxDNSScannerRangeHosts {
+	// Materializing path stays bounded; large prefixes stream via
+	// emitScannerResolversFromToken up to the 15M budget.
+	if !ok || count <= 0 || count > 1<<20 {
 		return nil, false
 	}
 	first, last := scannerHostRange(prefix)

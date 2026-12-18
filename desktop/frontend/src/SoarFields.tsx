@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
 
 export const defaultSoarSettings: SoarSettings = {
- transport:"auto",discovery:true,country:"IR",discoveryWant:2,discoveryConcurrency:2,discoveryPaceMs:1000,
+ transport:"auto",discovery:true,country:"IR",discoveryWant:16,discoveryConcurrency:16,discoveryPaceMs:20,
  safeQName:101,maxQName:253,maxAnswer:1232,holdMs:500,maxInflight:128,maxPathWindow:32,maxStreams:128,
  streamWindowKiB:256,sendBufferKiB:64,sessionIdleSeconds:90,dialTimeoutSeconds:90,
 };
@@ -19,7 +19,7 @@ const fields: Array<[keyof SoarSettings,string,number,number,string]> = [
  ["maxPathWindow","Outstanding requests per path",2,128,"Caps concurrent DNS requests on each resolver path. Increase only on paths that tolerate extra load."],
  ["discoveryWant","Desired healthy paths",1,32,"Target number of verified paths. More paths are not necessarily faster. Discovery resumes when paths fail."],
  ["discoveryConcurrency","Concurrent discovery checks",1,16,"Number of unknown resolvers tested at once. Higher values increase discovery load; engine scanning has its own cap."],
- ["discoveryPaceMs","Discovery pacing (ms)",100,5000,"Minimum spacing between adding paths for testing, not a delay applied to each data packet."],
+ ["discoveryPaceMs","Discovery pacing (ms)",20,5000,"Minimum spacing between adding paths for testing, not a delay applied to each data packet."],
  ["maxStreams","Concurrent TCP streams",8,256,"Stream limit in this client. The server account may impose a lower limit. This does not limit device count."],
  ["streamWindowKiB","Receive window per stream (KiB)",64,1024,"Unacknowledged receive capacity per stream. A larger window uses more memory and can help high-latency paths."],
  ["sendBufferKiB","Send buffer per stream (KiB)",32,1024,"Send queue capacity. Increasing it uses more memory; it does not increase DNS path capacity by itself."],

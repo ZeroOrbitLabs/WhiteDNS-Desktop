@@ -256,3 +256,14 @@ func TestParseResolverStatePreservesIPv6Endpoints(t *testing.T) {
 		t.Fatalf("unexpected IPv6 resolver counts: %#v", state)
 	}
 }
+
+func TestParseResolverStateCountsFormat(t *testing.T) {
+	for _, line := range []string{
+		"WD_RESOLVERS total_count=12 active_count=5 active_sample=1.1.1.1 active_complete=false standby_count=2 standby_sample=8.8.8.8 standby_complete=false valid_count=12 valid_sample=1.1.1.1 valid_complete=false rejected_count=0 pending_count=0",
+	} {
+		state, ok := ParseResolverState(line)
+		if !ok || state.ValidCount != 12 || state.ActiveCount != 5 || state.StandbyCount != 2 {
+			t.Fatalf("counts format parse: ok=%v state=%+v", ok, state)
+		}
+	}
+}

@@ -1479,3 +1479,17 @@ func TestScannerInputPreservesIPv6ResolversAndExpandsSmallRanges(t *testing.T) {
 		t.Fatal("expected an IPv6 range larger than 65,536 addresses to be rejected")
 	}
 }
+
+func TestEmitScannerResolversFromTokenLargePrefix(t *testing.T) {
+	count := 0
+	ok, err := emitScannerResolversFromToken("10.0.0.0/12", func(string) error { count++; return nil })
+	if err != nil || !ok {
+		t.Fatalf("emit /12 ok=%v err=%v", ok, err)
+	}
+	if count != 1048574 {
+		t.Fatalf("emit /12 count=%d want 1048574", count)
+	}
+	if ok, _ := emitScannerResolversFromToken("10.0.0.0/8", func(string) error { return nil }); ok {
+		t.Fatal("emit /8 should exceed 15M budget")
+	}
+}

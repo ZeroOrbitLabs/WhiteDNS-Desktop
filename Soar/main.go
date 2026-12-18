@@ -61,8 +61,8 @@ type config struct {
 
 func defaults() config {
 	return config{Listen: "127.0.0.1:10886", Soar: options{
-		Transport: "auto", Discovery: true, Country: "IR", DiscoveryWant: 2,
-		DiscoveryConcurrency: 2, DiscoveryPaceMs: 1000, SafeQName: 101, MaxQName: 253,
+		Transport: "auto", Discovery: true, Country: "IR", DiscoveryWant: 16,
+		DiscoveryConcurrency: 16, DiscoveryPaceMs: 20, SafeQName: 101, MaxQName: 253,
 		MaxAnswer: 1232, HoldMs: 500, MaxInflight: 128, MaxPathWindow: 32, MaxStreams: 128,
 		StreamWindowKiB: 256, SendBufferKiB: 64, SessionIdleSeconds: 90, DialTimeoutSeconds: 90,
 	}}
@@ -119,7 +119,7 @@ func (c config) validate() error {
 		{o.SafeQName, 101, 253}, {o.MaxQName, o.SafeQName, 253}, {o.MaxAnswer, 512, 1232},
 		{o.HoldMs, 100, 1500}, {o.MaxInflight, 8, 1024}, {o.MaxPathWindow, 2, 128}, {o.MaxStreams, 8, 256},
 		{o.StreamWindowKiB, 64, 1024}, {o.SendBufferKiB, 32, 1024}, {o.SessionIdleSeconds, 15, 110},
-		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 64}, {o.DiscoveryPaceMs, 100, 5000},
+		{o.DialTimeoutSeconds, 5, 120}, {o.DiscoveryWant, 1, 32}, {o.DiscoveryConcurrency, 1, 64}, {o.DiscoveryPaceMs, 20, 5000},
 	} {
 		if bound.value < bound.low || bound.value > bound.high {
 			return errors.New("a Soar advanced setting is outside its supported range; reset to the Balanced preset")
@@ -409,6 +409,8 @@ func telemetry(ctx context.Context, p *proxy, client *soar.Client) {
 	defer ticker.Stop()
 	var previousUp, previousDown int64
 	ticks := 0
+	lastResolverLine := ""
+	lastResolverAt := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -430,12 +432,19 @@ func telemetry(ctx context.Context, p *proxy, client *soar.Client) {
 				}
 			}
 			var active, valid []string
+			activeTotal, validTotal := 0, 0
 			for _, path := range client.PathStats() {
-				if path.Verified && len(valid) < 64 {
-					valid = append(valid, path.Resolver)
+				if path.Verified {
+					validTotal++
+					if len(valid) < 64 {
+						valid = append(valid, path.Resolver)
+					}
 				}
-				if path.Verified && !path.Suspended && len(active) < 64 {
-					active = append(active, path.Resolver)
+				if path.Verified && !path.Suspended {
+					activeTotal++
+					if len(active) < 64 {
+						active = append(active, path.Resolver)
+					}
 				}
 			}
 			list := func(values []string) string {
@@ -444,7 +453,13 @@ func telemetry(ctx context.Context, p *proxy, client *soar.Client) {
 				}
 				return strings.Join(values, ",")
 			}
-			fmt.Printf("WD_RESOLVERS active=%s standby=- valid=%s\n", list(active), list(valid))
+			line := fmt.Sprintf("WD_RESOLVERS total_count=%d active_count=%d active_sample=%s active_complete=%t standby_count=0 standby_sample=- standby_complete=true valid_count=%d valid_sample=%s valid_complete=%t rejected_count=0 pending_count=0",
+				validTotal, activeTotal, list(active), activeTotal == len(active), validTotal, list(valid), validTotal == len(valid))
+			if line != lastResolverLine || time.Since(lastResolverAt) >= 30*time.Second {
+				fmt.Println(line)
+				lastResolverLine = line
+				lastResolverAt = time.Now()
+			}
 		}
 	}
 }
