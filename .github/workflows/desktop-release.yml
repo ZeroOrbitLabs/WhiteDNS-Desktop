@@ -25,16 +25,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - artifact: whitedns-desktop-macos-amd64
+          - artifact: whitedns-desktop-macos-universal
             os: macos-latest
             kind: macos
-            platform: darwin/amd64
-            arch: amd64
-          - artifact: whitedns-desktop-macos-arm64
-            os: macos-latest
-            kind: macos
-            platform: darwin/arm64
-            arch: arm64
+            platform: darwin/universal
+            arch: universal
           - artifact: whitedns-desktop-windows-x64
             os: macos-latest
             kind: windows
@@ -142,10 +137,26 @@ jobs:
           make -C desktop VERSION="${{ steps.desktop-version.outputs.version }}" stage-artifacts PLATFORM="${{ matrix.artifact }}"
 
       - name: Verify embedded Soar engine
-        run: python3 desktop/scripts/verify-soar-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = "universal" ]; then
+            python3 desktop/scripts/verify-soar-package.py darwin amd64
+            python3 desktop/scripts/verify-soar-package.py darwin arm64
+          else
+            python3 desktop/scripts/verify-soar-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
+          fi
 
       - name: Verify embedded CottenDNS engine
-        run: python3 desktop/scripts/verify-cottendns-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = "universal" ]; then
+            python3 desktop/scripts/verify-cottendns-package.py darwin amd64
+            python3 desktop/scripts/verify-cottendns-package.py darwin arm64
+          else
+            python3 desktop/scripts/verify-cottendns-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
+          fi
 
       - name: Archive package
         id: archive
@@ -163,8 +174,10 @@ jobs:
             macos)
               archive="desktop/build/releases/WhiteDNS-Desktop-${desktop_version}-${asset_platform}.zip"
               (cd "$source_dir" && ditto -c -k --sequesterRsrc --keepParent "WhiteDNS Desktop.app" "../$(basename "$archive")")
-              paths="$archive"
-              release_paths="$archive"
+              dmg="desktop/build/releases/WhiteDNS-Desktop-${desktop_version}-macos-universal.dmg"
+              test -f "$dmg"
+              paths="$archive"$'\n'"$dmg"
+              release_paths="$archive"$'\n'"$dmg"
               ;;
             windows)
               archive="desktop/build/releases/WhiteDNS-Desktop-${desktop_version}-${asset_platform}.zip"
