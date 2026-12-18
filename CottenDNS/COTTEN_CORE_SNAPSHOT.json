@@ -806,7 +806,7 @@
     },
     {
       "path": "internal/client/mtu_logging.go",
-      "sha256_lf": "1a9dc7bc1264298d5a8f1dc980cbf33690431a2c4e1957802f33b1faf36de4f2"
+      "sha256_lf": "18b0cf4becdfa36e4f3293ff6901f0701293b4bf4d09e3551b5b1d1a1599d6d4"
     },
     {
       "path": "internal/client/mtu_math_test.go",
@@ -870,7 +870,7 @@
     },
     {
       "path": "internal/client/resolver_runtime_state.go",
-      "sha256_lf": "b32baa800d5a37e2a349c2bbf77caa955870094197cbdbad1ea5ed0a2502a9cb"
+      "sha256_lf": "33ca248e1ad5a21ca20f67e16feadf41e0c526080d9ef31d65612b11f4f98986"
     },
     {
       "path": "internal/client/resolver_runtime_state_test.go",
