@@ -97,11 +97,11 @@ const server=http.createServer((req,res)=>{const relative=decodeURIComponent(new
   const scannerProfile=page.getByRole('combobox');
   await scannerProfile.click();await page.getByRole('option',{name:'Soar Test',exact:true}).click();
   const workers=page.getByRole('spinbutton');
-  assert.equal(await workers.getAttribute('max'),'64');assert.equal(await workers.inputValue(),'8');
+  assert.equal(await workers.getAttribute('max'),'64');assert.equal(await workers.inputValue(),'64');
   await page.getByText(/Verifies each resolver with the Soar server public key/).waitFor();
   await page.getByRole('button',{name:'File',exact:true}).click();
   await page.getByRole('button',{name:'Scan',exact:true}).click();
-  assert.ok(await page.evaluate(()=>window.testCalls.some(c=>c[0]==='scan'&&c[1].connectionProfileId==='soar-ui'&&c[1].scanParallel===8)));
+  assert.ok(await page.evaluate(()=>window.testCalls.some(c=>c[0]==='scan'&&c[1].connectionProfileId==='soar-ui'&&c[1].scanParallel===64)));
   assert.ok(await page.getByRole('button',{name:'Pause',exact:true}).isDisabled());
   assert.ok(await page.getByRole('button',{name:'Cancel',exact:true}).isEnabled());
   await page.screenshot({path:path.join(out,'soar-scanner-running.png'),fullPage:true});

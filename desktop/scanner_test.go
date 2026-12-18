@@ -1365,6 +1365,13 @@ func TestScannerValidResolversPersistAcrossInterruptedRun(t *testing.T) {
 		},
 	}
 
+	// The simulated crash leaves the scan running; release the dedup
+	// set handles at test end so Windows can delete the temp dir.
+	t.Cleanup(func() {
+		app.scannerMu.Lock()
+		app.resetScannerValidSeenLocked()
+		app.scannerMu.Unlock()
+	})
 	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
 	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
 	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "8.8.8.8"})
