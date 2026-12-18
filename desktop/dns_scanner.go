@@ -452,6 +452,7 @@ func (a *App) CancelScannerScan() (model.ScannerState, error) {
 		if err := a.refreshScannerValidResolversLocked(); err != nil {
 			a.markScannerFailedLocked(err)
 			a.persistScannerSnapshotLocked()
+			a.closeScannerValidSeenIfTerminalLocked()
 			state := cloneScannerState(a.scannerState)
 			a.scannerMu.Unlock()
 			a.emitScannerState(state)
@@ -464,6 +465,7 @@ func (a *App) CancelScannerScan() (model.ScannerState, error) {
 		a.scannerState.FinishedAt = time.Now().UnixMilli()
 	}
 	a.persistScannerSnapshotLocked()
+	a.closeScannerValidSeenIfTerminalLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	a.emitScannerState(state)
@@ -487,6 +489,7 @@ func (a *App) ClearScannerResults() (model.ScannerState, error) {
 		ScanParallel: defaultDNSScannerParallel,
 	}
 	a.clearScannerPersistenceLocked()
+	a.closeScannerValidSeenIfTerminalLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	if inputPath != "" {
@@ -899,6 +902,7 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 		a.scannerState.Message = dnsScannerProgressMessage(a.scannerState)
 	}
 	a.persistScannerSnapshotLocked()
+	a.closeScannerValidSeenIfTerminalLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	a.emitScannerState(state)
@@ -979,6 +983,7 @@ func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
 						a.scannerCancel = nil
 					}
 					a.persistScannerSnapshotLocked()
+					a.closeScannerValidSeenIfTerminalLocked()
 					state := cloneScannerState(a.scannerState)
 					a.scannerMu.Unlock()
 					a.emitScannerState(state)
@@ -1035,6 +1040,7 @@ func (a *App) finishDNSScannerRun(runID int64, status string, message string) {
 	a.scannerRuntimeDir = ""
 	if a.scannerState.Status != model.ScannerRunning {
 		a.persistScannerSnapshotLocked()
+		a.closeScannerValidSeenIfTerminalLocked()
 		state := cloneScannerState(a.scannerState)
 		a.scannerMu.Unlock()
 		a.emitScannerState(state)
@@ -1067,6 +1073,7 @@ func (a *App) finishDNSScannerRun(runID int64, status string, message string) {
 	}
 	a.scannerState.FinishedAt = time.Now().UnixMilli()
 	a.persistScannerSnapshotLocked()
+	a.closeScannerValidSeenIfTerminalLocked()
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	a.emitScannerState(state)

@@ -217,6 +217,17 @@ func (a *App) terminateScannerResultsPartialLocked() error {
 	return nil
 }
 
+// closeScannerValidSeenIfTerminalLocked releases the disk-backed dedup
+// set once a scan is no longer running. Its files live in the results
+// directory; leaving handles open blocks deletion on Windows and leaks
+// temp files for the app's lifetime. A later scan reseeds from the
+// persisted results file.
+func (a *App) closeScannerValidSeenIfTerminalLocked() {
+	if a.scannerState.Status != model.ScannerRunning {
+		a.resetScannerValidSeenLocked()
+	}
+}
+
 func (a *App) resetScannerValidSeenLocked() {
 	if a.scannerValidSeenSet != nil {
 		a.scannerValidSeenSet.close()
