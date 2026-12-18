@@ -115,7 +115,7 @@ jobs:
             go -C desktop test ./... -count=1 -timeout=180s
           fi
       - name: Test Soar wrapper and transport compatibility
-        if: matrix.artifact == 'whitedns-desktop-windows-x64'
+        if: matrix.artifact == 'whitedns-desktop-macos-universal'
         run: |
           go -C Soar test ./... -count=1 -timeout=120s
           go -C Soar/third_party/soar test ./... -count=1 -timeout=180s
