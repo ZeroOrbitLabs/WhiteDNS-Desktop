@@ -31,12 +31,12 @@ jobs:
             platform: darwin/universal
             arch: universal
           - artifact: whitedns-desktop-windows-x64
-            os: macos-latest
+            os: ubuntu-24.04
             kind: windows
             platform: windows/amd64
             arch: amd64
           - artifact: whitedns-desktop-windows-arm64-windows-on-arm
-            os: macos-latest
+            os: ubuntu-24.04-arm
             kind: windows
             platform: windows/arm64
             arch: arm64
@@ -109,7 +109,7 @@ jobs:
       - name: Build frontend and test desktop integration
         run: |
           npm run build --prefix desktop/frontend
-          if [ "${{ matrix.kind }}" = "linux" ]; then
+          if [ "${{ runner.os }}" = "Linux" ]; then
             go -C desktop test -tags webkit2_41 ./... -count=1 -timeout=180s
           else
             go -C desktop test ./... -count=1 -timeout=180s
