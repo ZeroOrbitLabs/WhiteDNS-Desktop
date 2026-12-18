@@ -67,6 +67,11 @@ func TestScannerRequiresHTTPSRatherThanOnlyAuthentication(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, origin.Listener.Addr().String())
 	})
 	resolver := client.PathStats()[0].Resolver
+	// probeResolver opens its own client/session to the same server;
+	// leaving the tunnel client connected starves that second session
+	// so Established() never fires. Production scans have no competing
+	// client, so close this one before probing.
+	_ = client.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(origin.Certificate())
 	// Each probe gets its own budget: sharing one short context made the

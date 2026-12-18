@@ -473,16 +473,7 @@ func probeResolver(ctx context.Context, cfg config, resolver string, roots *x509
 	defer client.Close()
 	// Stage 1: wait briefly for an authenticated session. Most dead
 	// resolvers fail here, so they never pay for a full HTTPS transfer.
-	// Scan probes carry a short ctx (clamped to 30s in scan) and keep
-	// the brief 8s wait so dead resolvers stay cheap; callers with a
-	// larger budget (acceptance tests, startup) get up to 20s so a
-	// slow runner cannot flake a valid resolver at this stage either.
-	// The 30s threshold is coupled to that scan clamp by design.
-	establishWait := 8 * time.Second
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 30*time.Second {
-		establishWait = 20 * time.Second
-	}
-	establishDeadline := time.Now().Add(establishWait)
+	establishDeadline := time.Now().Add(8 * time.Second)
 	for !client.Established() {
 		if ctx.Err() != nil || time.Now().After(establishDeadline) {
 			return false
