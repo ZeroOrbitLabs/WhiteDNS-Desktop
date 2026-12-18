@@ -471,16 +471,10 @@ func probeResolver(ctx context.Context, cfg config, resolver string, roots *x509
 		return false
 	}
 	defer client.Close()
-	// Stage 1: wait briefly for an authenticated session. Most dead
-	// resolvers fail here, so they never pay for a full HTTPS transfer.
-	establishDeadline := time.Now().Add(8 * time.Second)
-	for !client.Established() {
-		if ctx.Err() != nil || time.Now().After(establishDeadline) {
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	// Stage 2: prove real HTTPS transfer through this resolver.
+	// The session is lazy: it only establishes once a stream dials, so
+	// waiting for Established() before dialing deadlocks until timeout
+	// and rejects every resolver. Prove real HTTPS transfer directly;
+	// ctx bounds dead resolvers.
 	return startupHTTPS(ctx, client.DialContext, roots) == nil
 }
 
