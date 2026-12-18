@@ -323,13 +323,13 @@ package-mac: validate-version prepare-macos-go-env frontend-build
 			$(MAKE) prepare-embedded-client TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
 			$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
 			MACOSX_DEPLOYMENT_TARGET="$(MACOS_DEPLOYMENT_TARGET_AMD64)" GOENV="$(GO_ENV_FILE)" GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -buildvcs=false -trimpath -tags "$(MACOS_GO_TAGS)" -ldflags "$(MACOS_GO_LDFLAGS)" -o "build/bin/$(APP_NAME)-amd64" .; \
-			mkdir -p build/verify-clients; cp clients/*-darwin-amd64 build/verify-clients/; \
+			rm -rf build/verify-clients && mkdir -p build/verify-clients && cp clients/*-darwin-amd64 build/verify-clients/; \
 			$(MAKE) prepare-embedded-client TARGET_GOOS=darwin TARGET_GOARCH=arm64; \
 			$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH=arm64; \
 			MACOSX_DEPLOYMENT_TARGET="$(MACOS_DEPLOYMENT_TARGET_ARM64)" GOENV="$(GO_ENV_FILE)" GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -buildvcs=false -trimpath -tags "$(MACOS_GO_TAGS)" -ldflags "$(MACOS_GO_LDFLAGS)" -o "build/bin/$(APP_NAME)-arm64" .; \
 			lipo -create -output "build/bin/$(APP_NAME)" "build/bin/$(APP_NAME)-amd64" "build/bin/$(APP_NAME)-arm64"; \
 			rm -f "build/bin/$(APP_NAME)-amd64" "build/bin/$(APP_NAME)-arm64"; \
-			cp build/verify-clients/*-darwin-amd64 clients/; \
+			cp build/verify-clients/*-darwin-amd64 clients/ && rm -rf build/verify-clients; \
 			;; \
 		*) \
 			target_arch="$(MACOS_CLIENT_ARCH)"; \
