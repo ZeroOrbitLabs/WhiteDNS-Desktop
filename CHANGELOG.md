@@ -9,5 +9,6 @@ All notable changes to WhiteDNS Desktop (this fork) are documented here.
 - Fixed MasterDNS and StormDNS connected scans building every domain x resolver connection in RAM: both are now chunked with cumulative progress.
 - Fixed the universal macOS CI verify step failing with a missing `cottendns-client-darwin-amd64` helper, and hardened the helper backup/restore so stale files cannot leak into verification.
 - Single universal macOS build: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, with `SHA256SUMS.txt` published alongside for download verification.
+- Added Linux and Windows builds to the same release: Windows x64 and ARM64 ZIPs; Linux amd64/arm64 tar.gz, .deb and .rpm, amd64 AppImage and Arch package. Windows now cross-builds on Linux CI runners (it previously queued behind macOS runners and was cancelled before starting), and `SHA256SUMS.txt` covers every asset.
 
 Contributors: @ZeroOrbitLabs (project owner/maintainer), Muse (implementation) and Claude (independent review, GO verdict).
