@@ -59,21 +59,37 @@ type ClientConfig struct {
 	AutoDisableMinObservations            int      `toml:"AUTO_DISABLE_MIN_OBSERVATIONS"`
 	AutoDisableCheckIntervalSeconds       float64  `toml:"AUTO_DISABLE_CHECK_INTERVAL_SECONDS"`
 	BaseEncodeData                        bool     `toml:"BASE_ENCODE_DATA"`
-	UploadCompressionType                 int      `toml:"UPLOAD_COMPRESSION_TYPE"`
-	DownloadCompressionType               int      `toml:"DOWNLOAD_COMPRESSION_TYPE"`
-	CompressionMinSize                    int      `toml:"COMPRESSION_MIN_SIZE"`
-	DataEncryptionMethod                  int      `toml:"DATA_ENCRYPTION_METHOD"`
-	EncryptionKey                         string   `toml:"ENCRYPTION_KEY"`
-	MinUploadMTU                          int      `toml:"MIN_UPLOAD_MTU"`
-	MinDownloadMTU                        int      `toml:"MIN_DOWNLOAD_MTU"`
-	MaxUploadMTU                          int      `toml:"MAX_UPLOAD_MTU"`
-	MaxDownloadMTU                        int      `toml:"MAX_DOWNLOAD_MTU"`
-	MTUTestRetriesResolvers               int      `toml:"MTU_TEST_RETRIES_RESOLVERS"`
-	MTUTestRetriesLogs                    int      `toml:"MTU_TEST_RETRIES_LOGS"`
-	MTUTestTimeoutResolvers               float64  `toml:"MTU_TEST_TIMEOUT_RESOLVERS"`
-	MTUTestTimeoutLogs                    float64  `toml:"MTU_TEST_TIMEOUT_LOGS"`
-	MTUTestParallelismResolvers           int      `toml:"MTU_TEST_PARALLELISM_RESOLVERS"`
-	MTUTestParallelismLogs                int      `toml:"MTU_TEST_PARALLELISM_LOGS"`
+	DNSQueryType                          string   `toml:"DNS_QUERY_TYPE"`
+	// Adaptive query-type selection policy.
+	DNSAutoQueryTypes                    []string `toml:"DNS_AUTO_QUERY_TYPES"`
+	DNSAutoProbeCount                    int      `toml:"DNS_AUTO_PROBE_COUNT"`
+	DNSAutoProbeTimeoutSeconds           float64  `toml:"DNS_AUTO_PROBE_TIMEOUT_SECONDS"`
+	DNSAutoMinSuccessPercent             float64  `toml:"DNS_AUTO_MIN_SUCCESS_PERCENT"`
+	DNSAutoSwitchConfirmationCount       int      `toml:"DNS_AUTO_SWITCH_CONFIRMATION_COUNT"`
+	DNSAutoMinSpeedImprovementPercent    float64  `toml:"DNS_AUTO_MIN_SPEED_IMPROVEMENT_PERCENT"`
+	DNSAutoRecheckEnabled                bool     `toml:"DNS_AUTO_RECHECK_ENABLED"`
+	DNSAutoRecheckIntervalSeconds        float64  `toml:"DNS_AUTO_RECHECK_INTERVAL_SECONDS"`
+	DNSAutoRecheckParallelism            int      `toml:"DNS_AUTO_RECHECK_PARALLELISM"`
+	DNSAutoRecheckJitterPercent          float64  `toml:"DNS_AUTO_RECHECK_JITTER_PERCENT"`
+	DNSAutoFailureRecheckEnabled         bool     `toml:"DNS_AUTO_FAILURE_RECHECK_ENABLED"`
+	DNSAutoFailureThreshold              int      `toml:"DNS_AUTO_FAILURE_THRESHOLD"`
+	DNSAutoFailureRecheckCooldownSeconds float64  `toml:"DNS_AUTO_FAILURE_RECHECK_COOLDOWN_SECONDS"`
+	DNSAutoAllowMTURestart               bool     `toml:"DNS_AUTO_ALLOW_MTU_RESTART"`
+	UploadCompressionType                int      `toml:"UPLOAD_COMPRESSION_TYPE"`
+	DownloadCompressionType              int      `toml:"DOWNLOAD_COMPRESSION_TYPE"`
+	CompressionMinSize                   int      `toml:"COMPRESSION_MIN_SIZE"`
+	DataEncryptionMethod                 int      `toml:"DATA_ENCRYPTION_METHOD"`
+	EncryptionKey                        string   `toml:"ENCRYPTION_KEY"`
+	MinUploadMTU                         int      `toml:"MIN_UPLOAD_MTU"`
+	MinDownloadMTU                       int      `toml:"MIN_DOWNLOAD_MTU"`
+	MaxUploadMTU                         int      `toml:"MAX_UPLOAD_MTU"`
+	MaxDownloadMTU                       int      `toml:"MAX_DOWNLOAD_MTU"`
+	MTUTestRetriesResolvers              int      `toml:"MTU_TEST_RETRIES_RESOLVERS"`
+	MTUTestRetriesLogs                   int      `toml:"MTU_TEST_RETRIES_LOGS"`
+	MTUTestTimeoutResolvers              float64  `toml:"MTU_TEST_TIMEOUT_RESOLVERS"`
+	MTUTestTimeoutLogs                   float64  `toml:"MTU_TEST_TIMEOUT_LOGS"`
+	MTUTestParallelismResolvers          int      `toml:"MTU_TEST_PARALLELISM_RESOLVERS"`
+	MTUTestParallelismLogs               int      `toml:"MTU_TEST_PARALLELISM_LOGS"`
 	// Active MTU test parameters resolved from the startup mode at runtime.
 	// Populated by ApplyStartupModeMTU after the mode is known. Not loaded from TOML.
 	MTUTestRetries                       int               `toml:"-"`
@@ -185,6 +201,21 @@ func defaultClientConfig() ClientConfig {
 		AutoDisableMinObservations:            3,
 		AutoDisableCheckIntervalSeconds:       1.0,
 		BaseEncodeData:                        false,
+		DNSQueryType:                          "TXT",
+		DNSAutoQueryTypes:                     []string{"TXT", "NS", "CNAME", "SRV"},
+		DNSAutoProbeCount:                     5,
+		DNSAutoProbeTimeoutSeconds:            0.0,
+		DNSAutoMinSuccessPercent:              20.0,
+		DNSAutoSwitchConfirmationCount:        5,
+		DNSAutoMinSpeedImprovementPercent:     20.0,
+		DNSAutoRecheckEnabled:                 true,
+		DNSAutoRecheckIntervalSeconds:         900.0,
+		DNSAutoRecheckParallelism:             2,
+		DNSAutoRecheckJitterPercent:           10.0,
+		DNSAutoFailureRecheckEnabled:          true,
+		DNSAutoFailureThreshold:               3,
+		DNSAutoFailureRecheckCooldownSeconds:  30.0,
+		DNSAutoAllowMTURestart:                true,
 		UploadCompressionType:                 2,
 		DownloadCompressionType:               2,
 		CompressionMinSize:                    compression.DefaultMinSize,
@@ -355,6 +386,18 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	case "TCP":
 	default:
 		return cfg, fmt.Errorf("invalid PROTOCOL_TYPE: %q", cfg.ProtocolType)
+	}
+
+	cfg.DNSQueryType = strings.ToUpper(strings.TrimSpace(cfg.DNSQueryType))
+	switch cfg.DNSQueryType {
+	case "", "TXT":
+		cfg.DNSQueryType = "TXT"
+	case "NS", "CNAME", "SRV", "RANDOM", "AUTO":
+	default:
+		return cfg, fmt.Errorf("invalid DNS_QUERY_TYPE: %q", cfg.DNSQueryType)
+	}
+	if err := finalizeDNSAutoConfig(&cfg); err != nil {
+		return cfg, err
 	}
 
 	if cfg.DataEncryptionMethod < 0 || cfg.DataEncryptionMethod > 5 {

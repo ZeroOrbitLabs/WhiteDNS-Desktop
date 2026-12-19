@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/nullroute1970/StormDNS",
-  "commit": "87348df5b11f9e490262a713ca268734007af44f",
+  "commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b",
   "directory": "StormDNS",
-  "update": "Aligned embedded StormDNS source with production server commit 87348df (2026-05-13); local Desktop patches rebased cleanly with no conflicts. Upstream delta was docs/install scripts only.",
-  "base_commit": "87348df5b11f9e490262a713ca268734007af44f"
+  "update": "Updated embedded StormDNS to latest upstream a9a8e92 (2026-10-23), matching the production server; local Desktop patches preserved (prepared-domain cache, resolver classification/runtime state, scanner, stream admission). Upstream adds NS/CNAME/SRV/RANDOM/AUTO tunnel query types.",
+  "base_commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b"
 }

@@ -10,6 +10,9 @@
 package client
 
 import (
+	"math/rand"
+	"strings"
+
 	DnsParser "stormdns-go/internal/dnsparser"
 	Enums "stormdns-go/internal/enums"
 	VpnProto "stormdns-go/internal/vpnproto"
@@ -20,8 +23,71 @@ type preparedTunnelDomain struct {
 	qname      []byte
 }
 
-func buildTunnelTXTQuestionBytes(domain string, encoded []byte) ([]byte, error) {
-	return DnsParser.BuildTunnelTXTQuestionPacket(domain, encoded, Enums.DNS_RECORD_TYPE_TXT, EDnsSafeUDPSize)
+// pickTunnelQueryType returns the DNS record type for the next tunnel query
+// based on the configured mode: TXT (default), NS, CNAME, SRV, or RANDOM
+// (uniform random over the four).
+func (c *Client) pickTunnelQueryType() uint16 {
+	mode := "TXT"
+	if c != nil {
+		mode = strings.TrimSpace(c.cfg.DNSQueryType)
+		if mode == "" {
+			mode = "TXT"
+		}
+	}
+	switch mode {
+	case "AUTO":
+		// AUTO requires a concrete destination's tested type. Never guess TXT.
+		return 0
+	case "NS":
+		return Enums.DNS_RECORD_TYPE_NS
+	case "CNAME":
+		return Enums.DNS_RECORD_TYPE_CNAME
+	case "SRV":
+		return Enums.DNS_RECORD_TYPE_SRV
+	case "RANDOM":
+		switch rand.Intn(4) {
+		case 0:
+			return Enums.DNS_RECORD_TYPE_TXT
+		case 1:
+			return Enums.DNS_RECORD_TYPE_NS
+		case 2:
+			return Enums.DNS_RECORD_TYPE_CNAME
+		default:
+			return Enums.DNS_RECORD_TYPE_SRV
+		}
+	default:
+		return Enums.DNS_RECORD_TYPE_TXT
+	}
+}
+
+func (c *Client) buildTunnelQuestionBytes(domain string, encoded []byte, queryTypes ...uint16) ([]byte, error) {
+	q := c.explicitTunnelQueryType(queryTypes)
+	if q == 0 {
+		return nil, ErrNoValidConnections
+	}
+	return DnsParser.BuildTunnelTXTQuestionPacket(domain, encoded, q, EDnsSafeUDPSize)
+}
+
+func (c *Client) buildTunnelQuestionBytesPrepared(domain preparedTunnelDomain, encoded []byte, queryTypes ...uint16) ([]byte, error) {
+	q := c.explicitTunnelQueryType(queryTypes)
+	if q == 0 {
+		return nil, ErrNoValidConnections
+	}
+	return DnsParser.BuildTunnelTXTQuestionPacketPrepared(domain.normalized, domain.qname, encoded, q, EDnsSafeUDPSize)
+}
+
+func (c *Client) explicitTunnelQueryType(types []uint16) uint16 {
+	if len(types) > 0 {
+		return types[0]
+	}
+	return c.pickTunnelQueryType()
+}
+
+func (c *Client) tunnelQueryType(conn Connection) uint16 {
+	if c.autoQueryEnabled() {
+		return conn.TunnelQueryType
+	}
+	return c.pickTunnelQueryType()
 }
 
 func prepareTunnelDomain(domain string) (preparedTunnelDomain, error) {
@@ -62,12 +128,8 @@ func (c *Client) preparedTunnelDomainFor(domain string) (preparedTunnelDomain, e
 	return prepareTunnelDomain(domain)
 }
 
-func buildTunnelTXTQuestionBytesPrepared(domain preparedTunnelDomain, encoded []byte) ([]byte, error) {
-	return DnsParser.BuildTunnelTXTQuestionPacketPrepared(domain.normalized, domain.qname, encoded, Enums.DNS_RECORD_TYPE_TXT, EDnsSafeUDPSize)
-}
-
 // buildTunnelTXTQueryRaw builds an encoded tunnel query using the provided options and codec.
-func (c *Client) buildTunnelTXTQueryRaw(domain string, options VpnProto.BuildOptions) ([]byte, error) {
+func (c *Client) buildTunnelTXTQueryRaw(domain string, options VpnProto.BuildOptions, queryTypes ...uint16) ([]byte, error) {
 	raw, err := VpnProto.BuildRaw(options)
 	if err != nil {
 		return nil, err
@@ -80,7 +142,7 @@ func (c *Client) buildTunnelTXTQueryRaw(domain string, options VpnProto.BuildOpt
 	if err != nil {
 		return nil, err
 	}
-	return buildTunnelTXTQuestionBytesPrepared(prepared, encoded)
+	return c.buildTunnelQuestionBytesPrepared(prepared, encoded, queryTypes...)
 }
 
 func (c *Client) buildEncodedAutoWithCompressionTrace(options VpnProto.BuildOptions) ([]byte, error) {
@@ -93,17 +155,4 @@ func (c *Client) buildEncodedAutoWithCompressionTrace(options VpnProto.BuildOpti
 		return nil, VpnProto.ErrCodecUnavailable
 	}
 	return c.codec.EncryptAndEncodeBytes(raw)
-}
-
-// buildTunnelTXTQuery builds an encoded tunnel query with automatic option handling.
-func (c *Client) buildTunnelTXTQuery(domain string, options VpnProto.BuildOptions) ([]byte, error) {
-	encoded, err := c.buildEncodedAutoWithCompressionTrace(options)
-	if err != nil {
-		return nil, err
-	}
-	prepared, err := c.preparedTunnelDomainFor(domain)
-	if err != nil {
-		return nil, err
-	}
-	return buildTunnelTXTQuestionBytesPrepared(prepared, encoded)
 }

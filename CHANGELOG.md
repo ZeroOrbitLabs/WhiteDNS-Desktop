@@ -2,6 +2,12 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.18 — 2026-12-19
+
+- StormDNS embedded engine and production server updated to latest upstream commit `a9a8e92a51f08c3030d7a1656cafd3bf07c9903b` (2026-10-23). Local WhiteDNS patches preserved through a three-way merge (5 conflict files resolved keeping local prepared-domain cache, resolver classification/runtime state, scanner and stream-admission logic); upstream NS/CNAME/SRV/RANDOM/AUTO tunnel query types included. Sidebar shows StormDNS `a9a8e92a51f0`.
+
+Contributors: Muse (implementation), Claude (review).
+
 ## desktop-v1.4.17 — 2026-12-19
 
 - MasterDnsVPN embedded engine updated to the production server commit `7198b45b86c7def2e226e41bcca3eca8ca2ea502`. Local WhiteDNS logic was extracted into `whitedns_*.go` files; upstream FastStart is disabled by default behind `WHITEDNS_MASTER_FAST_START` so the prior early-MTU fix logic is preserved exactly.
