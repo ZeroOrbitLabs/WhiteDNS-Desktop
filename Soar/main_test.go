@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,5 +245,46 @@ func TestResolversAreNormalizedAndDeduplicated(t *testing.T) {
 	_ = os.WriteFile(file, []byte("example.com;id"), 0600)
 	if _, err := loadResolvers(file); err == nil {
 		t.Fatal("invalid resolver accepted")
+	}
+}
+
+func TestStartupVerifyRetriesAndDoesNotHang(t *testing.T) {
+	var calls atomic.Int64
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		calls.Add(1)
+		return nil, errors.New("path blocked")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := startupVerify(ctx, dial, nil); err == nil {
+		t.Fatal("expected startup verification to fail")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("startup verification hung for %v", time.Since(start))
+	}
+	if calls.Load() != 6 {
+		t.Fatalf("expected 3 raced attempts x 2 rounds, got %d dials", calls.Load())
+	}
+}
+
+func TestStartupVerifyStalledRoundRetriesWithinBudget(t *testing.T) {
+	var calls atomic.Int64
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := startupVerify(ctx, dial, nil); err == nil {
+		t.Fatal("expected startup verification to fail")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled startup verification exceeded budget: %v", elapsed)
+	}
+	if calls.Load() != 6 {
+		t.Fatalf("expected retry round after stall, got %d dials", calls.Load())
 	}
 }

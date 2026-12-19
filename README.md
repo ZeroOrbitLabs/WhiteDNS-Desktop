@@ -8,6 +8,10 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.19
+
+- **Soar startup no longer freezes at "Starting Soar"**: Soar v0.2.6 verification races three parallel HTTPS streams and retries once within the dial budget, with live session progress. No other engine changed; sidebar commits unchanged (CottenDNS `ac8e86ed83a5`, StormDNS `a9a8e92a51f0`, MasterDnsVPN `7198b45b86c7`, Soar `v0.2.6`).
+
 ## What's new in desktop-v1.4.18
 
 - **StormDNS updated to latest upstream** (commit `a9a8e92a51f0`, 2026-10-23) in both the app and the production server, with local WhiteDNS patches preserved. Adds NS/CNAME/SRV/RANDOM/AUTO tunnel query types. Sidebar engine commits: CottenDNS `ac8e86ed83a5`, StormDNS `a9a8e92a51f0`, MasterDnsVPN `7198b45b86c7`, Soar `v0.2.6`.

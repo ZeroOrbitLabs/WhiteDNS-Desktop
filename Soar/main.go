@@ -206,6 +206,65 @@ func startupHTTPS(ctx context.Context, dial dialFunc, roots *x509.CertPool) erro
 	return err
 }
 
+// startupVerify races parallel HTTPS streams over the tunnel and retries
+// once, emitting live session progress. A single stream over a lossy DNS
+// path can stall until the whole dial timeout with the UI frozen at
+// "Starting Soar" and the SOCKS listener still closed; racing streams
+// lets the first path that actually carries traffic win.
+func startupVerify(ctx context.Context, dial dialFunc, roots *x509.CertPool) error {
+	const attempts = 3
+	var lastErr error
+	percent := 90
+	for round := 0; round < 2; round++ {
+		var roundCtx context.Context
+		var cancel context.CancelFunc
+		if deadline, ok := ctx.Deadline(); round == 0 && ok {
+			// A stalled round must not consume the whole budget:
+			// leave the second half for the retry.
+			roundCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		} else {
+			roundCtx, cancel = context.WithCancel(ctx)
+		}
+		results := make(chan error, attempts)
+		for range attempts {
+			go func() { results <- startupHTTPS(roundCtx, dial, roots) }()
+		}
+		progress := time.NewTicker(3 * time.Second)
+		failed := 0
+		for failed < attempts {
+			select {
+			case err := <-results:
+				if err == nil {
+					progress.Stop()
+					cancel()
+					return nil
+				}
+				lastErr = err
+				failed++
+			case <-progress.C:
+				if percent < 98 {
+					percent++
+				}
+				fmt.Printf("WD_PROGRESS phase=session percent=%d\n", percent)
+			case <-ctx.Done():
+				progress.Stop()
+				cancel()
+				if lastErr != nil {
+					return lastErr
+				}
+				return ctx.Err()
+			}
+		}
+		progress.Stop()
+		cancel()
+		if ctx.Err() != nil {
+			break
+		}
+		fmt.Printf("WD_PROGRESS phase=session percent=%d\n", percent)
+	}
+	return lastErr
+}
+
 type proxy struct {
 	cfg      config
 	dial     dialFunc
@@ -632,7 +691,7 @@ func run(ctx context.Context, args []string) error {
 	p := &proxy{cfg: cfg, dial: client.DialContext}
 	go telemetry(ctx, p, client)
 	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Soar.DialTimeoutSeconds)*time.Second)
-	err = startupHTTPS(probeCtx, client.DialContext, nil)
+	err = startupVerify(probeCtx, client.DialContext, nil)
 	cancel()
 	if err != nil {
 		if !client.Established() {
