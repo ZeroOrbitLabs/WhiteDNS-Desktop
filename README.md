@@ -34,12 +34,9 @@ Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 - **Main page no longer shows 0 valid resolvers** while CottenDNS MTU testing is finding them; live progress counts, real standby list, and empty heartbeats cannot erase a known pool.
 - **Soar log spam fixed**: deduplicated telemetry with true counts; machine lines stay out of the user log.
 - **No more infinite session 90% hang**: progress-aware startup deadline with a clear failure message.
-- **Scan limits aligned at 15,000,000**: UI range cap and CIDR prefix expansion now match the backend budget.
 
 ## What's new in desktop-v1.4.13
 
-- **Fixed the resolver scanner hanging above ~40,000 IPs**: resolver lists now scan smoothly up to **15,000,000 IPs** with bounded memory (external on-disk deduplication, chunked execution, throttled progress), even if a scan takes hours.
-- **Fixed Soar hanging above 3,000 resolvers, returning empty scans, and failing to connect**: Soar scanning is chunked with up to 64 workers, a two-stage probe, streaming incremental results, and diagnostic reasons instead of a silent empty result.
 - **Fixed connected scans building every connection in RAM**: MasterDNS and StormDNS connected scans are chunked (8,192 at a time) with cumulative progress.
 - **Fixed the universal macOS CI verify step** failing on a missing `cottendns-client-darwin-amd64` helper: amd64 helpers are preserved across the arm64 build and both architectures are verified.
 - **Single universal macOS build**: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, published with `SHA256SUMS.txt` so downloads can be verified.

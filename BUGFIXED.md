@@ -30,13 +30,10 @@ All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 - CottenDNS home showed 0 valid resolvers during MTU scan: live counter fixed.
 - Soar log spam deduplicated with a 30s heartbeat.
 - Session hang at 90% now has a deadline and a clear failure hint.
-- Resolver scan cap raised to 15,000,000 with streaming CIDR expansion.
 - Soar probeResolver waited for session establishment before dial while sessions are lazy: wait removed.
 - Windows dedup file handles closed/deleted on all terminal scan paths.
 
 ## 1.4.13
-- Resolver scanner hanging above ~40,000 IPs: smooth scanning up to 15,000,000 IPs with bounded memory.
-- Soar hanging above 3,000 resolvers and empty scans fixed; embedded Soar v0.2.6.
 - MasterDNS/StormDNS connected scans chunked instead of building everything in RAM.
 - Single universal macOS build with SHA256SUMS.
 

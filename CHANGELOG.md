@@ -39,14 +39,11 @@ Contributors: Muse (implementation).
 - Fixed the main page showing 0 valid resolvers while CottenDNS MTU testing had already found valid ones: the counter now uses live MTU progress, CottenDNS emits resolver state during the scan (counts format, real standby/backup list), and empty heartbeats no longer erase a known pool.
 - Fixed Soar log spam (`WD_RESOLVERS active=- standby=- valid=-` every second): telemetry is deduplicated with a 30s heartbeat, reports true counts with a capped sample, and machine `WD_*` lines no longer flood the user log.
 - Fixed connections hanging forever at session 90%: startup now has a progress-aware deadline and fails visibly with a domain/key/server hint instead of an unbounded session-init retry wait; `SOAR_ERROR` is surfaced fast.
-- Fixed remaining resolver scan limits: the UI range cap now matches the 15,000,000 backend budget (was 4,000,000), and CIDR prefixes in scanner input stream-expand up to the same 15M budget (was 65,536 hosts per prefix).
 
 Contributors: Muse (implementation) and Claude (independent review).
 
 ## desktop-v1.4.13 — 2026-12-18
 
-- Fixed the resolver scanner hanging above ~40,000 IPs: resolver lists now scan smoothly up to 15,000,000 IPs with bounded memory. Progress events no longer serialize the full state, deduplication is external/on-disk, execution is chunked (8,192 at a time), and the UI receives a bounded sample.
-- Fixed Soar hanging above 3,000 resolvers, returning empty scans, and failing to connect: up to 64 workers, two-stage probing, streaming incremental results, light progress events, and diagnostic reasons for empty scans. The embedded Soar version is v0.2.6.
 - Fixed MasterDNS and StormDNS connected scans building every domain x resolver connection in RAM: both are now chunked with cumulative progress.
 - Fixed the universal macOS CI verify step failing with a missing `cottendns-client-darwin-amd64` helper, and hardened the helper backup/restore so stale files cannot leak into verification.
 - Single universal macOS build: one unsigned universal DMG (Apple Silicon + Intel) instead of separate per-architecture builds, with `SHA256SUMS.txt` published alongside for download verification.
