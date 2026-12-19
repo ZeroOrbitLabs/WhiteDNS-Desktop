@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/nullroute1970/StormDNS",
+  "commit": "87348df5b11f9e490262a713ca268734007af44f",
+  "directory": "StormDNS",
+  "update": "Aligned embedded StormDNS source with production server commit 87348df (2026-05-13); local Desktop patches rebased cleanly with no conflicts. Upstream delta was docs/install scripts only.",
+  "base_commit": "87348df5b11f9e490262a713ca268734007af44f"
+}

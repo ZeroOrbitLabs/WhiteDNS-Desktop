@@ -10,7 +10,7 @@ Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
 ## What's new in desktop-v1.4.15
 
-- **Embedded CottenDNS core aligned with the production server** (`v2026.11.04.181141-ac8e86e`, commit `ac8e86ed83a5`). The app previously embedded the app-engine line (`750670318c21`) carrying newer CottenMax traffic-profile/FEC changes the server does not run; client and server now run the same core revision. StormDNS and MasterDnsVPN are unchanged.
+- **Embedded CottenDNS core aligned with the production server** (`v2026.11.04.181141-ac8e86e`, commit `ac8e86ed83a5`). The app previously embedded the app-engine line (`750670318c21`) carrying newer CottenMax traffic-profile/FEC changes the server does not run; client and server now run the same core revision. StormDNS source is likewise aligned with the production server commit `87348df5b11f` (local patches rebased cleanly). MasterDnsVPN alignment is pending a dedicated reviewed merge (see `vendor/masterdns.json`).
 
 ## What's new in desktop-v1.4.14
 
