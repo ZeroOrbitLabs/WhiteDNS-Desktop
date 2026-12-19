@@ -43,6 +43,12 @@ type Discovery struct {
 	Concurrency int
 	// Pace is the minimum gap between adding candidates. Default 20ms.
 	Pace time.Duration
+	// BootstrapConcurrency and BootstrapPace, when set, replace Concurrency
+	// and Pace only until a session is established. A deliberately gentle
+	// profile (concurrency 1) must not starve startup against a large
+	// candidate list, but its steady-state discovery load stays gentle.
+	BootstrapConcurrency int
+	BootstrapPace        time.Duration
 	// Cache persists verified resolvers across runs. The caller keys it by network, since what
 	// works is network-specific. Cached resolvers are tried first.
 	Cache ResolverCache
@@ -210,6 +216,24 @@ func (p *path) healthy(now time.Time) bool {
 	return p.verified && p.usable(now) && p.consec < 5
 }
 
+// discoveryConcurrencyLocked is the effective candidate parallelism:
+// bootstrap values until established, configured values after.
+func (c *Client) discoveryConcurrencyLocked() int {
+	d := &c.cfg.Discovery
+	if d.BootstrapConcurrency > 0 && !c.bootstrapped {
+		return d.BootstrapConcurrency
+	}
+	return d.Concurrency
+}
+
+func (c *Client) discoveryPaceLocked() time.Duration {
+	d := &c.cfg.Discovery
+	if d.BootstrapPace > 0 && !c.bootstrapped {
+		return d.BootstrapPace
+	}
+	return d.Pace
+}
+
 // wantsCandidateLocked reports whether discovery has candidates left and room to probe one.
 func (c *Client) wantsCandidateLocked(now time.Time) bool {
 	d := &c.cfg.Discovery
@@ -224,7 +248,7 @@ func (c *Client) wantsCandidateLocked(now time.Time) bool {
 			probing++
 		}
 	}
-	return healthy < d.Want && probing < d.Concurrency
+	return healthy < d.Want && probing < c.discoveryConcurrencyLocked()
 }
 
 // failed reports whether candidate p failed without ever answering in time. One with no RTT
@@ -298,7 +322,7 @@ func (c *Client) discoverLocked(now time.Time) {
 		}
 		c.cacheQ <- good
 	}
-	if healthy >= d.Want || probing >= d.Concurrency || now.Sub(c.lastCand) < d.Pace {
+	if healthy >= d.Want || probing >= c.discoveryConcurrencyLocked() || now.Sub(c.lastCand) < c.discoveryPaceLocked() {
 		return
 	}
 	for c.candIdx < len(c.cands) {

@@ -128,10 +128,27 @@ func (c config) validate() error {
 	return nil
 }
 
+// bootstrapDiscovery floors discovery parallelism while candidates remain.
+// A Limited-path profile (concurrency 1, pace 1500ms) with a 910-resolver
+// list otherwise probes one candidate at a time: paths stuck at
+// initial+1, inflight=0 when those paths are dead TCP/53 dials, and the
+// startup budget expires before a working resolver is ever tried. The
+// floor only bites until DiscoveryWant healthy paths exist, after which
+// discovery stops adding candidates anyway.
+func bootstrapDiscovery(o options, candidates int) (concurrency, paceMs int) {
+	concurrency, paceMs = o.DiscoveryConcurrency, o.DiscoveryPaceMs
+	if o.Discovery && candidates > 0 {
+		concurrency = max(concurrency, 16)
+		paceMs = min(paceMs, 20)
+	}
+	return concurrency, paceMs
+}
+
 func (c config) clientConfig(resolvers []string) soar.Config {
 	key, _ := base64.StdEncoding.DecodeString(c.PublicKey)
 	o := c.Soar
 	initial, candidates := c.resolverPlan(resolvers)
+	concurrency, paceMs := bootstrapDiscovery(o, len(candidates))
 	return soar.Config{
 		Zone: c.Zone, ServerKey: key, Resolvers: initial, TCP: o.Transport,
 		SafeQName: o.SafeQName, MaxQName: o.MaxQName, MaxAnswer: o.MaxAnswer,
@@ -140,7 +157,8 @@ func (c config) clientConfig(resolvers []string) soar.Config {
 		StreamWindow: uint64(o.StreamWindowKiB) * 1024, SendBuffer: o.SendBufferKiB * 1024,
 		SessionIdle: time.Duration(o.SessionIdleSeconds) * time.Second,
 		Discovery: soar.Discovery{Enabled: o.Discovery, Country: o.Country, Candidates: candidates,
-			Want: o.DiscoveryWant, Concurrency: o.DiscoveryConcurrency, Pace: time.Duration(o.DiscoveryPaceMs) * time.Millisecond},
+			Want: o.DiscoveryWant, Concurrency: o.DiscoveryConcurrency, Pace: time.Duration(o.DiscoveryPaceMs) * time.Millisecond,
+			BootstrapConcurrency: concurrency, BootstrapPace: time.Duration(paceMs) * time.Millisecond},
 	}
 }
 
@@ -695,41 +713,113 @@ func run(ctx context.Context, args []string) error {
 	}
 	fmt.Println("WD_PROGRESS phase=session percent=90")
 	initial, candidates := cfg.resolverPlan(resolvers)
-	fmt.Printf("SOAR_DIAG start zone=%s configured=%d initial=%d candidates=%d discovery=%t transport=%s safe_qname=%d max_answer=%d dial_timeout=%ds\n",
-		cfg.Zone, len(resolvers), len(initial), len(candidates), cfg.Soar.Discovery, cfg.Soar.Transport, cfg.Soar.SafeQName, cfg.Soar.MaxAnswer, cfg.Soar.DialTimeoutSeconds)
-	client, err := soar.NewClient(cfg.clientConfig(resolvers))
-	if err != nil {
-		return errors.New("Soar client configuration could not be started")
+	concurrency, paceMs := bootstrapDiscovery(cfg.Soar, len(candidates))
+	fmt.Printf("SOAR_DIAG start zone=%s configured=%d initial=%d candidates=%d discovery=%t discovery_concurrency=%d discovery_pace_ms=%d transport=%s safe_qname=%d max_answer=%d dial_timeout=%ds\n",
+		cfg.Zone, len(resolvers), len(initial), len(candidates), cfg.Soar.Discovery, concurrency, paceMs, cfg.Soar.Transport, cfg.Soar.SafeQName, cfg.Soar.MaxAnswer, cfg.Soar.DialTimeoutSeconds)
+	// transport=only is dead on networks whose resolvers refuse TCP/53:
+	// every path stays not-up, no hello is ever sent (inflight=0), and
+	// discovery rotates candidates that die the same way, while the same
+	// resolvers answer the other engines over UDP. Give TCP-only a bounded
+	// first attempt; if it cannot establish, retry once with auto
+	// (UDP first, TCP fallback) inside the same startup budget instead of
+	// failing a profile whose resolvers demonstrably work.
+	attempts := []string{cfg.Soar.Transport}
+	if cfg.Soar.Transport == "only" {
+		attempts = append(attempts, "auto")
 	}
-	defer client.Close()
-	p := &proxy{cfg: cfg, dial: client.DialContext}
-	go telemetry(ctx, p, client)
-	diag := func() string {
-		verified, suspended, inflight := 0, 0, 0
-		paths := client.PathStats()
-		for _, path := range paths {
-			if path.Verified {
-				verified++
-			}
-			if path.Suspended {
-				suspended++
-			}
-			inflight += path.Inflight
+	budget := time.Duration(cfg.Soar.DialTimeoutSeconds) * time.Second
+	started := time.Now()
+	var client *soar.Client
+	var p *proxy
+	for i, transport := range attempts {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		return fmt.Sprintf("established=%t paths=%d verified=%d suspended=%d inflight=%d",
-			client.Established(), len(paths), verified, suspended, inflight)
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Soar.DialTimeoutSeconds)*time.Second)
-	err = startupVerifyDiag(probeCtx, client.DialContext, nil, diag)
-	cancel()
-	if err != nil {
+		attemptCfg := cfg
+		attemptCfg.Soar.Transport = transport
+		client, err = soar.NewClient(attemptCfg.clientConfig(resolvers))
+		if err != nil {
+			return errors.New("Soar client configuration could not be started")
+		}
+		p = &proxy{cfg: cfg, dial: client.DialContext}
+		attemptCtx, stopTelemetry := context.WithCancel(ctx)
+		go telemetry(attemptCtx, p, client)
+		diag := func() string {
+			verified, suspended, inflight, up, answers, authFail := 0, 0, 0, 0, 0, 0
+			rcodes := map[int]int{}
+			paths := client.PathStats()
+			for _, path := range paths {
+				if path.Verified {
+					verified++
+				}
+				if path.Suspended {
+					suspended++
+				}
+				if path.Up {
+					up++
+				}
+				inflight += path.Inflight
+				answers += path.Answers
+				authFail += path.AuthFail
+				if path.LastRcode >= 0 {
+					rcodes[path.LastRcode]++
+				}
+			}
+			rcodeSummary := "-"
+			if len(rcodes) > 0 {
+				parts := make([]string, 0, len(rcodes))
+				for _, code := range []int{1, 2, 3, 4, 5} {
+					if n := rcodes[code]; n > 0 {
+						parts = append(parts, fmt.Sprintf("%d:%d", code, n))
+					}
+				}
+				rcodeSummary = strings.Join(parts, ",")
+			}
+			return fmt.Sprintf("transport=%s established=%t paths=%d up=%d verified=%d suspended=%d inflight=%d answers=%d auth_fail=%d rcodes=%s",
+				transport, client.Established(), len(paths), up, verified, suspended, inflight, answers, authFail, rcodeSummary)
+		}
+		remaining := budget - time.Since(started)
+		if remaining <= 0 {
+			stopTelemetry()
+			client.Close()
+			client = nil
+			break
+		}
+		attemptBudget := remaining
+		if i+1 < len(attempts) {
+			attemptBudget = min(remaining/3, 25*time.Second)
+			attemptBudget = max(attemptBudget, min(remaining, 10*time.Second))
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, attemptBudget)
+		err = startupVerifyDiag(probeCtx, client.DialContext, nil, diag)
+		cancel()
+		if err == nil {
+			defer client.Close()
+			defer stopTelemetry()
+			break
+		}
 		if ctx.Err() == nil {
 			fmt.Printf("SOAR_DIAG startup failed %s error=%v\n", diag(), err)
 		}
-		if !client.Established() {
-			return errors.New("no authenticated DNS tunnel; verify the public key and delegation, or enable discovery/change network resolvers")
+		established := client.Established()
+		stopTelemetry()
+		client.Close()
+		client = nil
+		if established {
+			return err
 		}
-		return err
+		if i+1 < len(attempts) && ctx.Err() == nil {
+			fmt.Printf("SOAR_DIAG fallback transport=%s reason=no-authenticated-tunnel\n", attempts[i+1])
+		}
+	}
+	if client == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if cfg.Soar.Transport == "only" {
+			return errors.New("no authenticated DNS tunnel over TCP-only or UDP fallback; verify the public key and delegation, or enable discovery/change network resolvers")
+		}
+		return errors.New("no authenticated DNS tunnel; verify the public key and delegation, or enable discovery/change network resolvers")
 	}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {

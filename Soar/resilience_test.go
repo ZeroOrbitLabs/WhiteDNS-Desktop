@@ -27,10 +27,10 @@ func TestResolverPlanConfiguredFirstSeedsAndSystemLast(t *testing.T) {
 	initial, candidates := cfg.resolverPlan(configured)
 	// Configured (validated) resolvers lead; system DNS and bundled seeds
 	// must not starve them during session establishment.
-	if len(initial) != 8 || initial[0] != configured[0] {
+	if len(initial) != 32 || initial[0] != configured[0] {
 		t.Fatalf("bad initial set: %v", initial)
 	}
-	if candidates[0] != configured[8] {
+	if candidates[0] != configured[32] {
 		t.Fatal("configured candidates were starved by untested seeds")
 	}
 	global, extra, system := -1, -1, -1
@@ -58,7 +58,7 @@ func TestResolverPlanConfiguredFirstSeedsAndSystemLast(t *testing.T) {
 	}
 	cfg.Soar.Country = "TH"
 	_, candidates = cfg.resolverPlan(configured)
-	if candidates[0] != configured[8] {
+	if candidates[0] != configured[32] {
 		t.Fatal("configured candidates must lead for any country")
 	}
 	cfg.Soar.Discovery = false
@@ -241,7 +241,7 @@ func TestResolverPlanBoundaryCounts(t *testing.T) {
 			configured = append(configured, fmt.Sprintf("192.0.2.%d:53", i))
 		}
 		initial, candidates := cfg.resolverPlan(configured)
-		if len(initial) > 8 {
+		if len(initial) > 32 {
 			t.Fatalf("count=%d initial=%d", count, len(initial))
 		}
 		seen := map[string]bool{}
@@ -251,11 +251,66 @@ func TestResolverPlanBoundaryCounts(t *testing.T) {
 			}
 			seen[resolver] = true
 		}
-		if count == 9 && (initial[0] != configured[0] || candidates[0] != configured[8]) {
+		if count == 9 && (initial[0] != configured[0] || len(initial) != 9) {
 			t.Fatal("configured resolvers must lead at count=9")
 		}
 		if !seen["1.1.1.1:53"] {
 			t.Fatalf("count=%d seed fallback missing", count)
 		}
 	}
+}
+
+func TestBootstrapDiscoveryFloorsLimitedProfile(t *testing.T) {
+	o := defaults().Soar
+	o.DiscoveryWant, o.DiscoveryConcurrency, o.DiscoveryPaceMs = 1, 1, 1500
+	concurrency, pace := bootstrapDiscovery(o, 1126)
+	if concurrency != 16 || pace != 20 {
+		t.Fatalf("limited profile starves startup: concurrency=%d pace=%d", concurrency, pace)
+	}
+	if concurrency, pace := bootstrapDiscovery(o, 0); concurrency != 1 || pace != 1500 {
+		t.Fatalf("no candidates must keep user settings: %d %d", concurrency, pace)
+	}
+	o.Discovery = false
+	if concurrency, pace := bootstrapDiscovery(o, 1126); concurrency != 1 || pace != 1500 {
+		t.Fatalf("discovery off must keep user settings: %d %d", concurrency, pace)
+	}
+	// The effective client config carries the floor, not the raw preset.
+	cfg := defaults()
+	cfg.Soar.DiscoveryWant, cfg.Soar.DiscoveryConcurrency, cfg.Soar.DiscoveryPaceMs = 1, 1, 1500
+	var configured []string
+	for i := 1; i <= 910; i++ {
+		configured = append(configured, fmt.Sprintf("192.0.%d.%d:53", i/256, i%256))
+	}
+	cc := cfg.clientConfig(configured)
+	if len(cc.Resolvers) != 32 || cc.Discovery.BootstrapConcurrency != 16 || cc.Discovery.BootstrapPace != 20*time.Millisecond || cc.Discovery.Concurrency != 1 || cc.Discovery.Pace != 1500*time.Millisecond {
+		t.Fatalf("910-resolver bootstrap: initial=%d bootstrap=%d/%v steady=%d/%v", len(cc.Resolvers), cc.Discovery.BootstrapConcurrency, cc.Discovery.BootstrapPace, cc.Discovery.Concurrency, cc.Discovery.Pace)
+	}
+}
+
+func TestTCPOnlyDeadPathSignature(t *testing.T) {
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
+	defer origin.Close()
+	client, cfg := tunnel(t, func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, origin.Listener.Addr().String())
+	})
+	resolver := client.PathStats()[0].Resolver
+	roots := x509.NewCertPool()
+	roots.AddCert(origin.Certificate())
+
+	// The resolver speaks UDP only (like the user's list on other engines):
+	// transport=only never gets a usable path, so no hello is sent.
+	cfg.Soar.Transport = "only"
+	dead, err := soar.NewClient(cfg.clientConfig([]string{resolver}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_ = startupHTTPS(ctx, dead.DialContext, roots)
+	cancel()
+	stats := dead.PathStats()
+	dead.Close()
+	if len(stats) != 1 || stats[0].Up || stats[0].Inflight != 0 || stats[0].Verified {
+		t.Fatalf("TCP-only dead path signature changed: %+v", stats)
+	}
+
 }

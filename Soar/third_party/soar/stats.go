@@ -10,6 +10,7 @@ type PathStat struct {
 	Verified    bool          `json:"verified"`            // has carried at least one authenticated answer
 	Suspended   bool          `json:"suspended"`           // backed off after a run of losses
 	Candidate   bool          `json:"candidate,omitempty"` // added by discovery
+	Up          bool          `json:"up"`                  // TCP link connected (always true for UDP)
 	RTT         time.Duration `json:"rtt"`
 	Loss        float64       `json:"loss"` // fraction lost over the recent outcome window
 	Inflight    int           `json:"inflight"`
@@ -18,6 +19,9 @@ type PathStat struct {
 	AnswerLimit int           `json:"answer_limit"` // answer size cap sizing has accepted for this path; 0 until verified
 	RecordType  string        `json:"record_type"`
 	Successes   int           `json:"successes"`
+	Answers     int           `json:"answers"`    // matched answers received, authenticated or not
+	AuthFail    int           `json:"auth_fail"`  // answers that failed authentication
+	LastRcode   int           `json:"last_rcode"` // last error rcode seen; -1 if none
 	LastSuccess time.Time     `json:"last_success,omitzero"`
 }
 
@@ -42,10 +46,15 @@ func (c *Client) PathStats() []PathStat {
 			NameLen:     p.nameLen,
 			RecordType:  "TXT",
 			Successes:   p.successes,
+			Answers:     p.answers,
+			AuthFail:    p.authFail,
+			LastRcode:   p.lastRcode,
 			LastSuccess: p.lastSuccess,
 		}
+		s.Up = true
 		if p.tcp != nil {
 			s.Transport = "tcp"
+			s.Up = p.tcp.up.Load()
 		}
 		if p.hasRTT {
 			s.RTT = p.srtt

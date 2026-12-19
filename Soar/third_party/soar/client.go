@@ -152,6 +152,7 @@ type Client struct {
 	done    chan struct{}
 	once    sync.Once
 
+	bootstrapped   bool     // a session has established at least once
 	cands          []string // discovery candidates, in order
 	candIdx        int
 	lastCand       time.Time
@@ -207,8 +208,17 @@ type path struct {
 
 	verified    bool // has answered at least once
 	lastSuccess time.Time
-	nextSeq     uint64
-	maxAnswered uint64 // highest seq answered + 1
+	// Diagnostics: distinguishes "resolvers never answer" (answers=0) from
+	// "answers arrive but fail authentication" (authFail>0, e.g. wrong
+	// server public key in the profile) and from resolver error rcodes.
+	answers   int
+	authFail  int
+	lastRcode int // -1: no error answer seen
+	// carrierSwitched: the silent-loss TXT->AAAA switch already fired once;
+	// after that, ordinary loss/suspension logic owns the path.
+	carrierSwitched bool
+	nextSeq         uint64
+	maxAnswered     uint64 // highest seq answered + 1
 	// maxPollAnswered is the highest seq of a poll answered + 1. The server releases held polls
 	// in the order they arrived, so a poll overtaken by later polls is lost, while one overtaken
 	// by data queries, which the server answers at once, may just be held.
@@ -232,6 +242,7 @@ type pendingQuery struct {
 	// it answers later data queries at once.
 	poll     bool
 	errRcode int  // an error answer arrived (-1: none); it may be forged, so we keep waiting
+	authFail bool // an answer arrived but failed authentication
 	errTC    bool // that answer was truncated
 	class    int  // the answer-size class this query asked for
 }
@@ -371,7 +382,7 @@ func (c *Client) addPathLocked(r string) error {
 
 func (c *Client) newPath(ua *net.UDPAddr, tcp bool) *path {
 	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), created: time.Now(),
-		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT}
+		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT, lastRcode: -1}
 	if tcp {
 		p.tcp = c.startTCP(ua.String())
 	}
@@ -556,7 +567,7 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 	// Discovery adds one candidate per pass: wake when the pace allows the next, or on a
 	// network where nothing answers it would decay to this one-second default.
 	if c.wantsCandidateLocked(now) {
-		if t := c.lastCand.Add(c.cfg.Discovery.Pace); t.Before(next) {
+		if t := c.lastCand.Add(c.discoveryPaceLocked()); t.Before(next) {
 			next = t
 		}
 	}
@@ -909,6 +920,23 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		// Some resolvers refuse TXT (seen in Iran): carry answers in AAAA records instead.
 		p.qtype = typeAAAA
 		p.outN, p.consec, p.suspended = 0, 0, time.Time{}
+	} else if !refused && !q.authFail && q.errRcode < 0 && !p.carrierSwitched && p.qtype == typeTXT && !p.verified && !p.hasRTT && p.consec >= 2 {
+		// Silent TXT dropping never produces the REFUSED that triggers the
+		// switch above: hellos stay inflight (the user's log: inflight=8-9
+		// for 90s, verified=0), expire, and the path never verifies. After
+		// three consecutive silent losses on an unverified path, try the
+		// AAAA carrier once instead of repeating the same dropped query for
+		// the whole startup budget. Once only: after the switch, ordinary
+		// loss and suspension logic owns the path.
+		p.onLoss(now)
+		if p.consec >= 3 {
+			p.qtype = typeAAAA
+			p.carrierSwitched = true
+			p.outN, p.consec, p.suspended = 0, 0, time.Time{}
+		}
+		if q.nameSample.target == 0 {
+			p.sizeOutcome(q.class, true, now)
+		}
 	} else {
 		if refused {
 			p.consec += 2
@@ -1218,9 +1246,11 @@ func (c *Client) onAnswer(msg []byte) {
 		return
 	}
 	p := q.p
+	p.answers++
 	late := q.expired
 	if a.tc || a.rcode != rcodeOK || !a.hasTXT {
 		if a.rcode == rcodeNXDomain {
+			p.lastRcode = a.rcode
 			// Only a reply the server signed over this question ends the session; an unsigned
 			// NXDOMAIN may be injected, so it's ignored like a forged NOERROR.
 			cs := q.sess
@@ -1242,6 +1272,7 @@ func (c *Client) onAnswer(msg []byte) {
 		// if no authenticated answer comes by the deadline, it says why the query failed.
 		dbg("cli err answer rcode=%d tc=%v txt=%v path=%s", a.rcode, a.tc, a.hasTXT, p.addr)
 		q.errRcode, q.errTC = a.rcode, a.tc
+		p.lastRcode = a.rcode
 		if a.tc {
 			q.errRcode = rcodeServFail
 		}
@@ -1314,7 +1345,12 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 	p := q.p
 	sid, up, down, err := clientFinish(c.cfg.ServerKey, cs.eph, reply)
 	if err != nil {
-		return // forged
+		// Forged, or the profile's server public key does not match the
+		// server that answered. Counted so diagnostics can tell this apart
+		// from resolvers that never answer at all.
+		p.authFail++
+		q.authFail = true
+		return
 	}
 	delete(c.pending, q.txn)
 	if !q.expired {
@@ -1333,6 +1369,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 	cs.wakeFn = c.wake
 	cs.sid = sid
 	cs.established = true
+	c.bootstrapped = true
 	cs.lastAuth = now
 	close(cs.ready)
 }

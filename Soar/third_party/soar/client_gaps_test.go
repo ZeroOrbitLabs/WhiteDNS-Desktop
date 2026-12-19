@@ -378,3 +378,49 @@ func TestUnusedSessionAgeCountsFromFirstHello(t *testing.T) {
 		t.Fatal("an unused session whose hello is past the limit was reused")
 	}
 }
+
+// Silent TXT dropping produces no REFUSED, so an unverified path must try
+// the AAAA carrier after consecutive silent losses instead of repeating the
+// dropped query forever.
+func TestSilentLossesSwitchCarrierType(t *testing.T) {
+	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.paths[0]
+	if p.qtype != typeTXT {
+		t.Fatalf("initial qtype %d", p.qtype)
+	}
+	for range 3 {
+		c.failLocked(&pendingQuery{p: p, hello: true, errRcode: -1}, time.Now(), false)
+	}
+	if p.qtype != typeAAAA {
+		t.Fatalf("silent losses did not switch carrier: qtype=%d consec=%d", p.qtype, p.consec)
+	}
+	// Once only: further silent losses keep AAAA and accumulate toward
+	// suspension instead of oscillating carriers.
+	for range 6 {
+		c.failLocked(&pendingQuery{p: p, hello: true, errRcode: -1}, time.Now(), false)
+	}
+	if p.qtype != typeAAAA || p.consec < 5 {
+		t.Fatalf("carrier switch repeated or suspension defeated: qtype=%d consec=%d", p.qtype, p.consec)
+	}
+}
+
+// A hello reply that fails signature verification (wrong profile key) is
+// counted, so diagnostics separate it from resolvers that never answer.
+func TestHelloAuthFailureCounted(t *testing.T) {
+	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	p := c.paths[0]
+	q := &pendingQuery{p: p, sess: &clientSession{eph: eph, ready: make(chan struct{})}, hello: true}
+	c.onHelloLocked(q, make([]byte, helloReplyLen), time.Now())
+	c.mu.Unlock()
+	stats := c.PathStats()
+	if len(stats) != 1 || stats[0].AuthFail != 1 || stats[0].Verified {
+		t.Fatalf("auth failure not counted: %+v", stats)
+	}
+}

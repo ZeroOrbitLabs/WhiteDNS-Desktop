@@ -42,8 +42,13 @@ func (c config) resolverPlan(configured []string) (initial, candidates []string)
 	if !c.Soar.Discovery {
 		return all, nil // A manual-only profile must remain manual-only.
 	}
-	if len(all) > 8 {
-		initial = all[:8]
+	// 32 initial paths, not 8: with transport=only every path is a TCP/53
+	// dial, and resolvers that refuse TCP/53 never become usable, so an
+	// 8-path start can sit at inflight=0 while 900 known resolvers wait
+	// behind one-at-a-time discovery. 32 parallel dials plus discovery
+	// rotation reach a working resolver inside the startup budget.
+	if len(all) > 32 {
+		initial = all[:32]
 	} else {
 		initial = append([]string(nil), all...)
 		for _, raw := range c.SystemResolvers {
