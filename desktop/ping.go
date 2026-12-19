@@ -23,13 +23,14 @@ func (a *App) PingCloudflare() (model.CloudflarePingResult, error) {
 	if err != nil {
 		return model.CloudflarePingResult{Target: proxyPingTarget}, err
 	}
-	client, err := httpClientThroughProxy(proxyConfig)
+	total, step := displayProbeTimeouts(a.activeEngineIsSoar())
+	client, err := httpClientThroughProxyTimeouts(proxyConfig, total, step)
 	if err != nil {
 		return model.CloudflarePingResult{Target: proxyPingTarget, Proxy: proxyConfig.Address}, err
 	}
 	defer closeHTTPClientIdleConnections(client)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), total)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyPingTarget, nil)
 	if err != nil {
@@ -177,4 +178,22 @@ func selectedSettingsProfile(state model.AppState) model.SettingsProfile {
 		}
 	}
 	return model.DefaultSettingsProfile()
+}
+
+// Display probes only: Soar's DNS tunnel is slower than the other engines, so
+// ping/country lookups need a longer budget or they show empty while traffic
+// works. No connection logic is affected.
+func (a *App) activeEngineIsSoar() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, profile := range a.state.ConnectionProfiles {
+		if profile.ID == a.state.Runtime.ActiveConnectionID {
+			return model.NormalizeImportType(profile.ImportType) == model.ImportTypeSoar
+		}
+	}
+	return false
+}
+func displayProbeTimeouts(soar bool) (time.Duration, time.Duration) {
+	if soar { return 30 * time.Second, 15 * time.Second }
+	return 8 * time.Second, 5 * time.Second
 }

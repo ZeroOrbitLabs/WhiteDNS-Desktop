@@ -1890,6 +1890,12 @@ function DashboardPage({
   ]);
 
   useEffect(() => {
+    if (!isConnected || selectedConnection?.importType !== "soar" || proxyCountryLookup?.ok || proxyCountryLookupRunning) return;
+    const timer = window.setTimeout(() => setProxyCountryRetry((attempt) => attempt + 1), 10000);
+    return () => window.clearTimeout(timer);
+  }, [isConnected, selectedConnection?.importType, proxyCountryLookup, proxyCountryLookupRunning]);
+
+  useEffect(() => {
     if (!isConnected) {
       setConnectionDetailsOpen(false);
       setResolverCopyDialog(null);
@@ -2360,7 +2366,7 @@ function DashboardPage({
         </CardContent>
       </Card>
 
-      <TunnelLatency connected={isConnected} sessionKey={proxyCountryLookupKey} />
+      <TunnelLatency connected={isConnected} sessionKey={proxyCountryLookupKey} allowOverlap={selectedConnection?.importType === "soar"} />
 
       {upgradeScannerVisible && (
         <ConnectionUpgradeScannerPanel

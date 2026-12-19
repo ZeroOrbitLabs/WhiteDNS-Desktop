@@ -44,6 +44,7 @@ coverage.out
 
 # Go / Wails build output
 build/*
+!build/appicon.png
 !build/windows/
 build/windows/*
 !build/windows/wails.exe.manifest

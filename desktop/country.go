@@ -36,13 +36,14 @@ func (a *App) LookupProxyCountry() (model.ProxyCountryLookupResult, error) {
 }
 
 func (a *App) lookupProxyCountry(proxyConfig runtimeProxyConfig) (model.ProxyCountryLookupResult, error) {
-	client, err := httpClientThroughProxy(proxyConfig)
+	total, step := displayProbeTimeouts(a.activeEngineIsSoar())
+	client, err := httpClientThroughProxyTimeouts(proxyConfig, total, step)
 	if err != nil {
 		return model.ProxyCountryLookupResult{Proxy: proxyConfig.Address}, err
 	}
 	defer closeHTTPClientIdleConnections(client)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), total)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyCountryLookupURL, nil)
 	if err != nil {

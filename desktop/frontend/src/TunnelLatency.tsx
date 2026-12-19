@@ -5,7 +5,7 @@ import { Info } from "lucide-react";
 import { LATENCY_INTERVAL_MS, latencyGeometry, retainSamples, summarizeLatency, type TunnelSample } from "./latency";
 import { backend } from "./wails";
 
-export function TunnelLatency({ connected, sessionKey }: { connected: boolean; sessionKey: string }) {
+export function TunnelLatency({ connected, sessionKey, allowOverlap = false }: { connected: boolean; sessionKey: string; allowOverlap?: boolean }) {
   const [samples, setSamples] = useState<TunnelSample[]>([]);
   const [now, setNow] = useState(Date.now);
   const [probing, setProbing] = useState(false);
@@ -13,15 +13,15 @@ export function TunnelLatency({ connected, sessionKey }: { connected: boolean; s
   const gradient = "latency-" + useId().replace(/:/g, "");
 
   useEffect(() => {
-    let cancelled = false, inFlight = false;
+    let cancelled = false, inFlight = false, activeProbes = 0;
     setSamples([]);
     setMessage("");
     setProbing(false);
     setNow(Date.now());
     if (!connected) return;
     async function probe() {
-      if (cancelled || inFlight || document.visibilityState === "hidden") return;
-      inFlight = true;
+      if (cancelled || (inFlight && !allowOverlap) || activeProbes >= 4 || document.visibilityState === "hidden") return;
+      inFlight = true; activeProbes++;
       setProbing(true);
       const at = Date.now();
       let latency: number | null = null;
@@ -38,7 +38,7 @@ export function TunnelLatency({ connected, sessionKey }: { connected: boolean; s
         setMessage(failure);
         setProbing(false);
       }
-      inFlight = false;
+      inFlight = false; activeProbes--;
     }
     void probe();
     const timer = window.setInterval(() => void probe(), LATENCY_INTERVAL_MS);
@@ -47,7 +47,7 @@ export function TunnelLatency({ connected, sessionKey }: { connected: boolean; s
     // Avoid overlap when a slow probe takes longer than five seconds. Ignore
     // results from an old connection after disconnect, reconnect or unmount.
     return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [connected, sessionKey]);
+  }, [connected, sessionKey, allowOverlap]);
 
   useEffect(() => {
     if (!connected) return;

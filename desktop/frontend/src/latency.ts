@@ -12,7 +12,7 @@ export function summarizeLatency(samples: TunnelSample[]) {
     min: values.length ? Math.min(...values) : null,
     avg: values.length ? Math.round(values.reduce((total, value) => total + value, 0) / values.length) : null,
     max: values.length ? Math.max(...values) : null,
-    loss: samples.length ? Math.round((samples.length - values.length) / samples.length * 100) : null,
+    loss: samples.length ? Math.round((samples.length - values.length) / samples.length * 1000) / 10 : null,
   };
 }
 
