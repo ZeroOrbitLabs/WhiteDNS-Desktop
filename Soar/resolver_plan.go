@@ -24,21 +24,38 @@ func normalizedResolver(raw string) (string, bool) {
 }
 
 func (c config) resolverPlan(configured []string) (initial, candidates []string) {
-	if !c.Soar.Discovery {
-		return configured, nil // A manual-only profile must remain manual-only.
-	}
+	// The configured profile comes first: those resolvers were scanned and
+	// validated on this network for the other engines, while system DNS on
+	// a filtered network and the bundled country/global seeds are untested.
+	// Putting system resolvers in the initial set and 277 seeds ahead of
+	// the remaining configured resolvers starved a 910-resolver profile:
+	// session establishment burned the whole startup budget probing dead
+	// seeds before reaching resolvers known to answer.
 	seen := make(map[string]bool)
 	var all []string
-	for _, raw := range append(append([]string{}, c.SystemResolvers...), configured...) {
-		if resolver, ok := normalizedResolver(raw); ok && !seen[resolver] {
+	for _, raw := range configured {
+		if resolver, ok := normalizedResolver(strings.TrimSpace(raw)); ok && !seen[resolver] {
 			seen[resolver] = true
 			all = append(all, resolver)
 		}
 	}
-	if len(all) <= 8 {
-		return all, nil // Upstream discovery supplies country/global candidates.
+	if !c.Soar.Discovery {
+		return all, nil // A manual-only profile must remain manual-only.
 	}
-	initial = all[:8]
+	if len(all) > 8 {
+		initial = all[:8]
+	} else {
+		initial = append([]string(nil), all...)
+		for _, raw := range c.SystemResolvers {
+			if len(initial) >= 8 {
+				break
+			}
+			if resolver, ok := normalizedResolver(strings.TrimSpace(raw)); ok && !seen[resolver] {
+				seen[resolver] = true
+				initial = append(initial, resolver)
+			}
+		}
+	}
 	seen = make(map[string]bool)
 	for _, resolver := range initial {
 		seen[resolver] = true
@@ -49,8 +66,9 @@ func (c config) resolverPlan(configured []string) (initial, candidates []string)
 			candidates = append(candidates, resolver)
 		}
 	}
-	// Avoid placing thousands of untested extras before the targeted country
-	// and global lists, which would delay recovery on restricted networks.
+	for _, resolver := range all {
+		add(resolver)
+	}
 	for _, country := range []string{strings.ToLower(c.Soar.Country), "global"} {
 		if data, err := resolverSeeds.ReadFile("data/resolvers/" + country + ".txt"); err == nil {
 			for _, line := range strings.Split(string(data), "\n") {
@@ -58,7 +76,7 @@ func (c config) resolverPlan(configured []string) (initial, candidates []string)
 			}
 		}
 	}
-	for _, resolver := range all[8:] {
+	for _, resolver := range c.SystemResolvers {
 		add(resolver)
 	}
 	return initial, candidates

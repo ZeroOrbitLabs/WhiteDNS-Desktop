@@ -17,7 +17,7 @@ import (
 	"github.com/getlantern/soar"
 )
 
-func TestResolverPlanPreservesNetworkDNSAndCountryPriority(t *testing.T) {
+func TestResolverPlanConfiguredFirstSeedsAndSystemLast(t *testing.T) {
 	cfg := defaults()
 	cfg.SystemResolvers = []string{"192.168.1.1", "192.168.1.1:53"}
 	var configured []string
@@ -25,13 +25,15 @@ func TestResolverPlanPreservesNetworkDNSAndCountryPriority(t *testing.T) {
 		configured = append(configured, fmt.Sprintf("192.0.2.%d:53", i))
 	}
 	initial, candidates := cfg.resolverPlan(configured)
-	if len(initial) != 8 || initial[0] != "192.168.1.1:53" {
+	// Configured (validated) resolvers lead; system DNS and bundled seeds
+	// must not starve them during session establishment.
+	if len(initial) != 8 || initial[0] != configured[0] {
 		t.Fatalf("bad initial set: %v", initial)
 	}
-	if candidates[0] != "185.212.51.144:53" {
-		t.Fatal("Iran candidate was starved by a large untested list")
+	if candidates[0] != configured[8] {
+		t.Fatal("configured candidates were starved by untested seeds")
 	}
-	global, extra := -1, -1
+	global, extra, system := -1, -1, -1
 	seen := map[string]bool{}
 	for index, resolver := range append(append([]string{}, initial...), candidates...) {
 		if seen[resolver] {
@@ -44,14 +46,20 @@ func TestResolverPlanPreservesNetworkDNSAndCountryPriority(t *testing.T) {
 		if resolver == configured[199] {
 			extra = index
 		}
+		if resolver == "192.168.1.1:53" {
+			system = index
+		}
 	}
-	if global < 0 || extra <= global {
-		t.Fatal("global fallback was starved")
+	if global < 0 || extra < 0 || extra >= global {
+		t.Fatal("configured resolvers must precede seed fallbacks")
+	}
+	if system <= global {
+		t.Fatal("system DNS must come after configured and seed candidates")
 	}
 	cfg.Soar.Country = "TH"
 	_, candidates = cfg.resolverPlan(configured)
-	if candidates[0] != "1.1.1.1:53" {
-		t.Fatal("unknown countries must use global candidates")
+	if candidates[0] != configured[8] {
+		t.Fatal("configured candidates must lead for any country")
 	}
 	cfg.Soar.Discovery = false
 	initial, candidates = cfg.resolverPlan([]string{"127.0.0.1:5353"})
@@ -221,5 +229,33 @@ func TestAdaptiveHTTPSWithFilteredQueryAndAnswerSizes(t *testing.T) {
 	}
 	if !learned {
 		t.Fatal("never learned an intermediate name budget on a filtered path")
+	}
+}
+
+func TestResolverPlanBoundaryCounts(t *testing.T) {
+	for _, count := range []int{0, 8, 9} {
+		cfg := defaults()
+		cfg.SystemResolvers = []string{"192.168.1.1"}
+		var configured []string
+		for i := 1; i <= count; i++ {
+			configured = append(configured, fmt.Sprintf("192.0.2.%d:53", i))
+		}
+		initial, candidates := cfg.resolverPlan(configured)
+		if len(initial) > 8 {
+			t.Fatalf("count=%d initial=%d", count, len(initial))
+		}
+		seen := map[string]bool{}
+		for _, resolver := range append(append([]string{}, initial...), candidates...) {
+			if seen[resolver] {
+				t.Fatalf("count=%d duplicate %s", count, resolver)
+			}
+			seen[resolver] = true
+		}
+		if count == 9 && (initial[0] != configured[0] || candidates[0] != configured[8]) {
+			t.Fatal("configured resolvers must lead at count=9")
+		}
+		if !seen["1.1.1.1:53"] {
+			t.Fatalf("count=%d seed fallback missing", count)
+		}
 	}
 }

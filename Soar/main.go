@@ -212,9 +212,17 @@ func startupHTTPS(ctx context.Context, dial dialFunc, roots *x509.CertPool) erro
 // "Starting Soar" and the SOCKS listener still closed; racing streams
 // lets the first path that actually carries traffic win.
 func startupVerify(ctx context.Context, dial dialFunc, roots *x509.CertPool) error {
+	return startupVerifyDiag(ctx, dial, roots, nil)
+}
+
+// diag, when set, returns a one-line session/path summary printed while
+// startup waits, so a stuck start is visible in the UI log instead of a
+// silent "Starting Soar".
+func startupVerifyDiag(ctx context.Context, dial dialFunc, roots *x509.CertPool, diag func() string) error {
 	const attempts = 3
 	var lastErr error
 	percent := 90
+	started := time.Now()
 	for round := 0; round < 2; round++ {
 		var roundCtx context.Context
 		var cancel context.CancelFunc
@@ -246,6 +254,9 @@ func startupVerify(ctx context.Context, dial dialFunc, roots *x509.CertPool) err
 					percent++
 				}
 				fmt.Printf("WD_PROGRESS phase=session percent=%d\n", percent)
+				if diag != nil {
+					fmt.Printf("SOAR_DIAG startup waiting elapsed=%ds %s\n", int(time.Since(started).Seconds()), diag())
+				}
 			case <-ctx.Done():
 				progress.Stop()
 				cancel()
@@ -683,6 +694,9 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("runtime list is too large; scan it first and use the working resolvers")
 	}
 	fmt.Println("WD_PROGRESS phase=session percent=90")
+	initial, candidates := cfg.resolverPlan(resolvers)
+	fmt.Printf("SOAR_DIAG start zone=%s configured=%d initial=%d candidates=%d discovery=%t transport=%s safe_qname=%d max_answer=%d dial_timeout=%ds\n",
+		cfg.Zone, len(resolvers), len(initial), len(candidates), cfg.Soar.Discovery, cfg.Soar.Transport, cfg.Soar.SafeQName, cfg.Soar.MaxAnswer, cfg.Soar.DialTimeoutSeconds)
 	client, err := soar.NewClient(cfg.clientConfig(resolvers))
 	if err != nil {
 		return errors.New("Soar client configuration could not be started")
@@ -690,10 +704,28 @@ func run(ctx context.Context, args []string) error {
 	defer client.Close()
 	p := &proxy{cfg: cfg, dial: client.DialContext}
 	go telemetry(ctx, p, client)
+	diag := func() string {
+		verified, suspended, inflight := 0, 0, 0
+		paths := client.PathStats()
+		for _, path := range paths {
+			if path.Verified {
+				verified++
+			}
+			if path.Suspended {
+				suspended++
+			}
+			inflight += path.Inflight
+		}
+		return fmt.Sprintf("established=%t paths=%d verified=%d suspended=%d inflight=%d",
+			client.Established(), len(paths), verified, suspended, inflight)
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Soar.DialTimeoutSeconds)*time.Second)
-	err = startupVerify(probeCtx, client.DialContext, nil)
+	err = startupVerifyDiag(probeCtx, client.DialContext, nil, diag)
 	cancel()
 	if err != nil {
+		if ctx.Err() == nil {
+			fmt.Printf("SOAR_DIAG startup failed %s error=%v\n", diag(), err)
+		}
 		if !client.Established() {
 			return errors.New("no authenticated DNS tunnel; verify the public key and delegation, or enable discovery/change network resolvers")
 		}
