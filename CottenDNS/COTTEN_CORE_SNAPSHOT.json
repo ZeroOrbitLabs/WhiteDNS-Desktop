@@ -1,10 +1,10 @@
 {
   "repository": "https://github.com/WhiteDNS/CottenDNS",
-  "commit": "750670318c21ee90ae9fc50e67f44c620053f7ba",
-  "base_commit": "750670318c21ee90ae9fc50e67f44c620053f7ba",
-  "git_tree": "71a8772cf296f2c2658c699cbf87c1e239eaa9b7",
-  "source": "Exact Git-tracked upstream snapshot; local untracked diagnostics and caches excluded. No Desktop-specific core patches.",
-  "source_tree_sha256_lf": "a3d7ad318f0f8f5352f986c618393f8316e9b32f6fd65d64bd5b39882bf1b600",
+  "commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
+  "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
+  "git_tree": "c70598b7dfc6ce836b55ade9869a05a998766ae3",
+  "source": "Exact Git-tracked upstream snapshot matching production server v2026.11.04.181141-ac8e86e; local Desktop diagnostics in internal/client/mtu_logging.go and resolver_runtime_state.go retained from 1.4.14.",
+  "source_tree_sha256_lf": "6dbb1156a873402cc6c4a4c65c9f21086b85ea25ccc7e1139c5060e576172131",
   "source_tree_hash_format": "SHA256 of path-sorted UTF-8 lines: sha256_lf + two spaces + path + LF. File hashes normalize CRLF to LF.",
   "soar_base": "v0.2.3",
   "files": [
@@ -13,20 +13,12 @@
       "sha256_lf": "f45b0b9d1afead41408a050d1222002cdbd32596dd0fcadbf3618c05f3e6a1e2"
     },
     {
-      "path": ".gitattributes",
-      "sha256_lf": "1ddbedcb8615483efdec30a642dcc4f929958a385ab15a35f4187b7658e0d4c8"
-    },
-    {
       "path": ".github/workflows/build-go.yml",
       "sha256_lf": "9a32a4a28ecea4cf4a2ca84dd9b25270bd5fd4ea8f06efeed49a2f89cc19163f"
     },
     {
       "path": ".github/workflows/build-test.yml",
       "sha256_lf": "b421be9ca2cd8215eec7f4664bfd7c98c4719940c7fbb65905a1bdb7b7fa55d3"
-    },
-    {
-      "path": ".github/workflows/cottenmax-experiments.yml",
-      "sha256_lf": "cddf71c35479a41ac1eb100cd35b1c6501d14c246ee9377ea6c76b216df45bcb"
     },
     {
       "path": ".github/workflows/go-test.yml",
@@ -38,7 +30,7 @@
     },
     {
       "path": ".gitignore",
-      "sha256_lf": "159a4d9c1079342cb815d8313277d8971397198ebc807d3cf9ec3b72896a0baf"
+      "sha256_lf": "7e73ec6c4297038960fe4be163a73c5018173d10b95cea5018720ec2e2e483f0"
     },
     {
       "path": "AGENTS.md",
@@ -110,19 +102,19 @@
     },
     {
       "path": "client_config.speed.toml",
-      "sha256_lf": "2c72846c841bf637261d9544c20420b2668a7101b1813faeb8cdb54ca7fc6a36"
+      "sha256_lf": "e0eff807e2b093d6e89160436c6f5f73cfc6472c60ecb4f9ff1dae15b5a0c1b0"
     },
     {
       "path": "client_config.survival.toml",
-      "sha256_lf": "0ed2af0e70053049d7e1612d1ca9c65f7d84ab391c8a12ab0e613daf1d043665"
+      "sha256_lf": "54a62fc18957c64a140f487af96fef8426e3977dfe83faaac4753e9c860ee320"
     },
     {
       "path": "client_config.tcp-survival.toml",
-      "sha256_lf": "26c4835c57d20cab5d12ee1f1372e72a78467b12ee9cc9f22b2a097de1539baf"
+      "sha256_lf": "c0a38ff2ec39d7cbab0a3a89f2b0a1fe4c5212e02c8a1f72c75ba82c2edb6867"
     },
     {
       "path": "client_config.toml.simple",
-      "sha256_lf": "0506098f39a3e5b93dafcd0395f4b0112c87d8748de4f238a0da2bb7670328b4"
+      "sha256_lf": "82f91c697153293d045819d7dcbd0c240cdec35616d902d7dc0f61c5230d81dd"
     },
     {
       "path": "client_linux_install.sh",
@@ -149,22 +141,6 @@
       "sha256_lf": "4a00e8ecf9e65ef27e22234bb18774c00300df8098a7bd39ea71e45accdbe003"
     },
     {
-      "path": "cmd/maxexperiment/main.go",
-      "sha256_lf": "7a52f2d1059777030b706b0873e296f50c4891e14bfc7a4e0283e980d4898c9b"
-    },
-    {
-      "path": "cmd/normalmaxbench/main.go",
-      "sha256_lf": "38a70d8c14387bd23b3c4be1812596d49f0b0ec4d45197e757b7aa082df82619"
-    },
-    {
-      "path": "cmd/normalmaxbench/ordered_delay.go",
-      "sha256_lf": "bda6bd00f4bd342b0276150e2fc11e7434c3cfec6d14dbc942182838c36cc98d"
-    },
-    {
-      "path": "cmd/normalmaxbench/ordered_delay_test.go",
-      "sha256_lf": "51659cd703dbbaa0fcbd076f00ad6c360656b135665c8c52fdcdaaee1a463312"
-    },
-    {
       "path": "cmd/server/main.go",
       "sha256_lf": "df1298fcd278e540d66b2a3edf99b9c3bc6aa4b6661be921731b7607ffd0b1bb"
     },
@@ -189,24 +165,8 @@
       "sha256_lf": "ecf9ce28cee4906f770737abbff1824945264b7b895fbb894c03e4312605d02a"
     },
     {
-      "path": "docs/COTTENMAX_EXPERIMENT_REPORT.md",
-      "sha256_lf": "e7a599b35b6ea2f997ee1a2ddb42e87fca69071c4c34d5e8c8c0489a27732741"
-    },
-    {
-      "path": "docs/COTTENMAX_FEATURE_PARITY.md",
-      "sha256_lf": "ccfa48a7440f35fa1952851b5d821234b7f3d90e16cb6d9d2c459aff8f514a88"
-    },
-    {
-      "path": "docs/COTTENMAX_MULTIDOMAIN_DESIGN.md",
-      "sha256_lf": "e9dcd1d19504ae62b73cf05c2576b27369b1fe23eccd5c5fee02cd8e8877e95b"
-    },
-    {
       "path": "docs/COTTENMAX_OPTIONS.md",
-      "sha256_lf": "86805eb1edfea41fcc014b21145d76015c9c4af2f1359585f4fba1c0e3cb31d3"
-    },
-    {
-      "path": "docs/COTTENMAX_TRAFFIC_PROFILES.md",
-      "sha256_lf": "20157316353a170d7643c40329234abbde9313abdb98d3c5c6facf7bb33169b2"
+      "sha256_lf": "086244777461d4fde0fb3ae8250d0d2e8136170fffdf9d83aebd08d095d51a1b"
     },
     {
       "path": "docs/DNS_CARRIER_BENCHMARKS.md",
@@ -235,286 +195,6 @@
     {
       "path": "docs/VENDORED_CLIENT_INTEGRATION.md",
       "sha256_lf": "ae2d3d0f00d0385ab3de5abdb997ba032c67cd28ca1e54191fa3beb463546fef"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-adjustable-low-targets.png",
-      "sha256_lf": "16b5ab41430bb080c2cda39921558f20438d32fbfc84c4e6e48528fa86e0c7c9"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-adjustable-low-targets.svg",
-      "sha256_lf": "170254a8c845a47a3173905fa62d5830c0e5ee85fb08f3bbbdccc220c47506be"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-adjustable-low.png",
-      "sha256_lf": "c76c71f094712024fccfbc22a06507af20d438b4be24e60b251a60a66184ffa4"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-adjustable-low.svg",
-      "sha256_lf": "576635cad31743fb00e42c0aa288cd3965b49e5d51f7ff979a2f888c6fb6f41f"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-low-100-comparison.png",
-      "sha256_lf": "ac862a34661c37e5d4ff6ac0dad908551b7e8aa77d413fd776657441a99d8cc4"
-    },
-    {
-      "path": "docs/benchmarks/cottenmax-low-100-comparison.svg",
-      "sha256_lf": "1d29784e8cb309c06f4fcd6dc8315aeb5af2fc7a4e958dfffc03af7dc0a960a2"
-    },
-    {
-      "path": "experiment-results/ci-artifact-manifest.json",
-      "sha256_lf": "5377999a4b8e16c65224a8aeeaab4ef5457355c329540a6a6d5a78b4a37fa4ee"
-    },
-    {
-      "path": "experiment-results/crypto-notes.md",
-      "sha256_lf": "d9e791139a04f3729878934ee1412ad671f21b1410c894ccc1923022401426bb"
-    },
-    {
-      "path": "experiment-results/crypto-packet-hardware-median.json",
-      "sha256_lf": "40f604dc0e92c230435ebc3533031b78fd15b25f67aeb3e6fedac132c4be4195"
-    },
-    {
-      "path": "experiment-results/crypto-packet-hardware.txt",
-      "sha256_lf": "e2c1e25be2053f11050dc4e30ac642eec6402ca6490fcb7e4a5062739a07cfeb"
-    },
-    {
-      "path": "experiment-results/crypto-packet-metadata.txt",
-      "sha256_lf": "19eb0860b42fa6c308fd671ac878a3e21866550e59ee950334eb90a33cfe53e8"
-    },
-    {
-      "path": "experiment-results/crypto-packet-windows-godebug-ineffective.txt",
-      "sha256_lf": "4393e5c30d71055602907e069cdbbf3461582e9728c4b5e4c7fa5d799acfde31"
-    },
-    {
-      "path": "experiment-results/linux-amd64/metadata.json",
-      "sha256_lf": "a51e69ec72f604932617de1c07b2a2652e8ec7eca57597a34e998a90efb9b533"
-    },
-    {
-      "path": "experiment-results/linux-amd64/packet-native-median.json",
-      "sha256_lf": "af611d9aa86647ca80bfa7543b231d3b0edf8ab92438be4fdb30798b5a20708e"
-    },
-    {
-      "path": "experiment-results/linux-amd64/packet-native.txt",
-      "sha256_lf": "dbba65ee5aec93e57b27cd0bd19e4376cdedf973933f356f3930cf525d76334f"
-    },
-    {
-      "path": "experiment-results/linux-amd64/packet-noaes-median.json",
-      "sha256_lf": "65beffb18ab11511528ddbef476b851f2ae8a9ac9fb5b644deb8c179aba71d61"
-    },
-    {
-      "path": "experiment-results/linux-amd64/packet-noaes.txt",
-      "sha256_lf": "c6cb6ca8ee5a7ee6ccd60319251171589ccc58647ace6b5a9bce6d829afdcd94"
-    },
-    {
-      "path": "experiment-results/linux-amd64/runs.jsonl",
-      "sha256_lf": "02f022fa4ae0f6867395ef581f6c96e8e152f5e42a2f2899bd01c23a5bdc49a6"
-    },
-    {
-      "path": "experiment-results/linux-amd64/summary.json",
-      "sha256_lf": "f3c2470c41176dede6f5616a8b713b32f7ec7d1a89c5ce830686bc30fef71d0e"
-    },
-    {
-      "path": "experiment-results/linux-arm64/metadata.json",
-      "sha256_lf": "df38b4dc5e8350df25b7157df2e2101395e495d0d351477a6d666292d2955f3d"
-    },
-    {
-      "path": "experiment-results/linux-arm64/packet-native-median.json",
-      "sha256_lf": "490ee106bc35fa5ab1f17903bec61b723a97bdd43701baca01995561015c0180"
-    },
-    {
-      "path": "experiment-results/linux-arm64/packet-native.txt",
-      "sha256_lf": "8a5eae5fa0a93c8fc2dc2adb483d51a6f0d35fbb60bfe4586ef26e18039cd9e5"
-    },
-    {
-      "path": "experiment-results/linux-arm64/runs.jsonl",
-      "sha256_lf": "e821e2052ec09239d0640cd149d92d445ad2c98fe77a07d288dddac95d511bcb"
-    },
-    {
-      "path": "experiment-results/linux-arm64/summary.json",
-      "sha256_lf": "cca9bb0e6fdfb9e111e95f2ad4316b549ee1f2ef7e30928beb7dc17511f193d7"
-    },
-    {
-      "path": "experiment-results/linux-crypto-notes.md",
-      "sha256_lf": "005e179d9c3ce91523d775410ad29d007e9a35a1694757ae138e1763e0053289"
-    },
-    {
-      "path": "experiment-results/normal-max-comparison.csv",
-      "sha256_lf": "db1f1cd29d077dda474720113f7d5fda21dfc4f630467946f70ab841526f937e"
-    },
-    {
-      "path": "experiment-results/normal-max-final-narrow/metadata.json",
-      "sha256_lf": "d8a82c01158f60427bb19ac4bdbe5db67106554f19dafc691a09b6159515c663"
-    },
-    {
-      "path": "experiment-results/normal-max-final-narrow/runs.jsonl",
-      "sha256_lf": "7db7a75f3f1dd22ad7af5726979bb643299d582c2a9c2c911813c24b6eb7e598"
-    },
-    {
-      "path": "experiment-results/normal-max-final-narrow/summary.json",
-      "sha256_lf": "41c6249e2171d8e5aa48ea52c8e62c0fcd4b155f3be4a05299998cf1433c0960"
-    },
-    {
-      "path": "experiment-results/normal-max-final-wide/metadata.json",
-      "sha256_lf": "3a71832a130e497477ccc1444105976ec418ec330607c71c587fa9e20c6bf886"
-    },
-    {
-      "path": "experiment-results/normal-max-final-wide/runs.jsonl",
-      "sha256_lf": "3b0a45575539460323ba40664ad5970c6eed1480a59274f723927660b6716b52"
-    },
-    {
-      "path": "experiment-results/normal-max-final-wide/summary.json",
-      "sha256_lf": "17fb4ecf4766fde715b173aa8b4c5cf866a9b0550d1d56507b98e6f562ef348a"
-    },
-    {
-      "path": "experiment-results/normal-max-final/build-identity.json",
-      "sha256_lf": "32820c66a661e9c533fce90ba588fb96135862c1d1a971618b8914f31fc8b863"
-    },
-    {
-      "path": "experiment-results/normal-max-final/comparison.csv",
-      "sha256_lf": "42c289fbee0d995bd5ea76c61a04cb00459b42bd94a9888470d6da80f589b2cf"
-    },
-    {
-      "path": "experiment-results/normal-max-final/metadata.json",
-      "sha256_lf": "8ba0c0d6a179a9ba8e455561633c59f0dabcb94732404be52df723e8d79b8fe4"
-    },
-    {
-      "path": "experiment-results/normal-max-final/runs.jsonl",
-      "sha256_lf": "30487696f2193e808bf6699145f7987b91df5ca114a7607807b18538aa04e55b"
-    },
-    {
-      "path": "experiment-results/normal-max-final/summary.csv",
-      "sha256_lf": "fe6fb15735755fdade5a3a8c54ad731ad2eb3baa04dfee09a7da67458cd7bb19"
-    },
-    {
-      "path": "experiment-results/normal-max-final/summary.json",
-      "sha256_lf": "ce14dcefe129f3cd501d82a90f5ad8105f8d2413e51d029c6cdc03ad6167c693"
-    },
-    {
-      "path": "experiment-results/normal-max-full-prior-binary/metadata.json",
-      "sha256_lf": "62fedccbb35bbe748514b6c0e4faa054f93d47a61c063bd4aa686447a7ffa8f9"
-    },
-    {
-      "path": "experiment-results/normal-max-full-prior-binary/runs.jsonl",
-      "sha256_lf": "9cf8be854c7bc73d82ee3283b66421a796d016ff215392ec559a91a8012bf9a3"
-    },
-    {
-      "path": "experiment-results/normal-max-full-prior-binary/summary.json",
-      "sha256_lf": "127503a32b30894513b64dc455092e17250526b959bc852680e8227e12217b64"
-    },
-    {
-      "path": "experiment-results/normal-max-notes.md",
-      "sha256_lf": "65d7bdee8a50af68ee71be1d6c6973d121142a8b69fe9481bb73b9abbe78cc22"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-narrow/metadata.json",
-      "sha256_lf": "d3be0b8540456be635e9a8487132cbc80354962e8081b7e6b2646b18fe213351"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-narrow/runs.jsonl",
-      "sha256_lf": "9b90905372488052508d3f407297c673e0260cc9cfd1b96389980cd398c06eb0"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-narrow/summary.json",
-      "sha256_lf": "bb2eca383533f7fe635cc2a06346a6c98b9a0e0de8692e671104b2ee988aff6d"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-smoke/metadata.json",
-      "sha256_lf": "ef75fe7c1ac36fbd95534ba0e949cef1dfc2cf5107c188ad64b0bd022dc7b3f3"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-smoke/runs.jsonl",
-      "sha256_lf": "80ab5d2c35d3a8a7b19e3537a1400b6b83cbba8e0f6b37672c163798c7fb0cbe"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-smoke/summary.json",
-      "sha256_lf": "ab8a0bc0659bbcdf6907d0530f166e77bf1ed2f1ffff4735752683b58a47570e"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-buffers-check/metadata.json",
-      "sha256_lf": "68a198747c83b66022a2606495d61a2e8423e61b67441ca9dfe8e4f09b5bf7d9"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-buffers-check/runs.jsonl",
-      "sha256_lf": "dd3c8f9d4c42c334d03902a4fbdc267b7d2a49a7d28590a4714cbbf8087e7232"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-buffers-check/summary.json",
-      "sha256_lf": "9317415a64828ef3ba62f05502b208b0cc96e18183fbb4d18410dbc29a767118"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-jitter-smoke/metadata.json",
-      "sha256_lf": "9ae40600970634950ad9f4100ffc27dc9933b1d68b7336bee4b5c16c60304791"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-jitter-smoke/runs.jsonl",
-      "sha256_lf": "240375367ff37d9f35a85c6f2868604b4aab4d3d909c560831fd4ad63461d58f"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-jitter-smoke/summary.json",
-      "sha256_lf": "d0591d560158145e755930c14360c18496677a5515929b8bee02636d15322776"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-ordered-check/metadata.json",
-      "sha256_lf": "6e2b59c7ca8978a10e16b614faa2f90372e97b231deac926f17239a0c7ab7bf0"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-ordered-check/runs.jsonl",
-      "sha256_lf": "1b2b05385413f5056d41235071e5836e890de723add6ee08a1fe07fc618712e1"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-ordered-check/summary.json",
-      "sha256_lf": "d487ad3a594beb2f7a9f652af533070260d20ea9224d5d4b9f9050f698873da7"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-smoke/metadata.json",
-      "sha256_lf": "3cc99631fee6b652f1a0dfaa35545db1577e2bb84ac2b01ecfb391320f0c4063"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-smoke/runs.jsonl",
-      "sha256_lf": "103666701746e36c02f38b4b0c6bcf688f8a294e03e1f0bb9bd2c5c8a24647bb"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-v2-smoke/summary.json",
-      "sha256_lf": "010fe39547a2bf7f9abedef8dde75e450e185353e20c234394e6256aac2f1199"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-wide/metadata.json",
-      "sha256_lf": "03c11896e18caf0874b54dbf5f377016bfa89348fe5fd73ae9e44f73b326d3a4"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-wide/runs.jsonl",
-      "sha256_lf": "ea2d6f1cac9ce2bc74b0b808df09c17a4ca1edbe8c6d473115d874e6aa05b81f"
-    },
-    {
-      "path": "experiment-results/normal-max-percentage-wide/summary.json",
-      "sha256_lf": "a3f369c9053b1d7caa4bb4c17ff7f15b5243edd4a7091375c30d9d5763c5e135"
-    },
-    {
-      "path": "experiment-results/traffic-profiles-windows-amd64/metadata.json",
-      "sha256_lf": "086211718cb9c1248da163fda803d613af0b338515601df7c5ba15e335446353"
-    },
-    {
-      "path": "experiment-results/traffic-profiles-windows-amd64/runs.jsonl",
-      "sha256_lf": "0bc919b943d7fad293fdc6933d15aee3820383a64edb9b0640cbe6e8dde53d03"
-    },
-    {
-      "path": "experiment-results/traffic-profiles-windows-amd64/summary.json",
-      "sha256_lf": "b871f6a01b5e495df66a2d3f8b726586bb0c68ebb535c90107e5533e08845e3a"
-    },
-    {
-      "path": "experiment-results/tunnel-summary.csv",
-      "sha256_lf": "610d76dbea27498b77d61ad17ffbecd7c54e997bc29d0d92f0c1cea40f5c4d75"
-    },
-    {
-      "path": "experiment-results/windows-amd64/metadata.json",
-      "sha256_lf": "9e1206b954d7259b1c298b6b27ed83016b234228186d17293c5f663c58f966d8"
-    },
-    {
-      "path": "experiment-results/windows-amd64/runs.jsonl",
-      "sha256_lf": "b900e0b838b90d31f7841bc331ad0c5f921fea47d1006fa7eef2f0fce69709ae"
-    },
-    {
-      "path": "experiment-results/windows-amd64/summary.json",
-      "sha256_lf": "50aa0e7bb580c9ded76dad9ba625f5ea4aca80aeff8b19a72acaba10391f93d9"
     },
     {
       "path": "go.mod",
@@ -626,7 +306,7 @@
     },
     {
       "path": "internal/client/cottenmax.go",
-      "sha256_lf": "63bafdcb6254be1b908419471cd5b2d4a48c4aa729c361b249130b1a846613e7"
+      "sha256_lf": "10559da25c7326ff8e07d572e14b274f7262c1054db29c5c2a7bdd100ac63671"
     },
     {
       "path": "internal/client/cottenmax_discovery.go",
@@ -647,10 +327,6 @@
     {
       "path": "internal/client/cottenmax_scan_deadline_test.go",
       "sha256_lf": "245fbadf56f96da18663ed2294bf069317bf09cffcc5e2b7cef803cbdb99137e"
-    },
-    {
-      "path": "internal/client/cottenmax_traffic_test.go",
-      "sha256_lf": "2ec1aaa48c6a52c220ddc73f6852f2cb78f2edc113f7afee91d4f3103bf8c284"
     },
     {
       "path": "internal/client/discovery_throttle_test.go",
@@ -1078,7 +754,7 @@
     },
     {
       "path": "internal/config/client.go",
-      "sha256_lf": "b2d634a9c81293003857a30aa8ee253eae2f77cc61d33ae5f4779f9e5a2f7684"
+      "sha256_lf": "09dace91c9152a0001da58cfb6ea4ac821b9575e4eb1fb3285c51b7ced29da3b"
     },
     {
       "path": "internal/config/client_querytypes_test.go",
@@ -1097,12 +773,8 @@
       "sha256_lf": "d30048ba475811cdfbd516e2fb5255c75b6f8f93721cb82b69b13d3c8276f8a2"
     },
     {
-      "path": "internal/config/cottenmax_traffic_test.go",
-      "sha256_lf": "ee4f777134603ed62df28dadf620a814cc46934837ac178483c6ef2461bcf48b"
-    },
-    {
       "path": "internal/config/option_help.go",
-      "sha256_lf": "24ca9cafd831e608f8fd7de8ba9afd7cc816b3e53dc9cb83e568476daa74ddfd"
+      "sha256_lf": "436cb41413c8b40f433d13285f30b5b5b21a4a66a794e0f21c593298481c1fdb"
     },
     {
       "path": "internal/config/presets.go",
@@ -1130,11 +802,11 @@
     },
     {
       "path": "internal/config/tunnel_mode.go",
-      "sha256_lf": "1a6d6f7fabb7933e71cc758f08dc470ca09ccc1ff489d4ceb108aeb38c343a7b"
+      "sha256_lf": "e0635c24d9afeede4b9ec7b43834d0b75123fed818dff197848ee2c802d44925"
     },
     {
       "path": "internal/cottenmax/client.go",
-      "sha256_lf": "e62af4cbdd71b1af3db6d6c54feed09c4193d1fd535b2f203bafef732f4d1333"
+      "sha256_lf": "b9920afcf5ae927f90b2bfff9fe71bf31102fad40882d4dede37a0597d1375e6"
     },
     {
       "path": "internal/cottenmax/dns.go",
@@ -1142,15 +814,7 @@
     },
     {
       "path": "internal/cottenmax/domains.go",
-      "sha256_lf": "a2efede451d3c8d71f6ea2d9acafd6e3958c81fd6f107f7dbb06ddbf934e6d69"
-    },
-    {
-      "path": "internal/cottenmax/domains_parallel.go",
-      "sha256_lf": "92e1936dfa5aaa253da3654585e66773f600640860add14a2ebc757307dcbe90"
-    },
-    {
-      "path": "internal/cottenmax/domains_parallel_test.go",
-      "sha256_lf": "1fb2dfeacba559f28f82da00b2dce733a1d8d356ca22d7275d121a10c957bf2d"
+      "sha256_lf": "52e03c88aeb695127d50421732bb313a7e6f263eea4e23a963d78e12317b7ca8"
     },
     {
       "path": "internal/cottenmax/engine/LICENSE",
@@ -1166,7 +830,7 @@
     },
     {
       "path": "internal/cottenmax/engine/client.go",
-      "sha256_lf": "3f048bdd1303ee050bd5734e62772568ba709ca78067fdadc6d0af0ba19b2eca"
+      "sha256_lf": "e9167cdc4be96fa754af36a0458fcceffcb5fec63380a5b6400c8768d1a2cee5"
     },
     {
       "path": "internal/cottenmax/engine/cottenmax_qname_guard.go",
@@ -1178,19 +842,7 @@
     },
     {
       "path": "internal/cottenmax/engine/crypto.go",
-      "sha256_lf": "4448124e61e5cacaab3ffb2c2e5fcf3a25cb3409de3f5f7d777f5d717e1b70eb"
-    },
-    {
-      "path": "internal/cottenmax/engine/crypto_cipher.go",
-      "sha256_lf": "4d7efcf8c806c3068a222b86b46b8ee0227025be8c51dba440cf128f586d92f1"
-    },
-    {
-      "path": "internal/cottenmax/engine/crypto_experiment.go",
-      "sha256_lf": "5bf343ada74f866231f3637823de498198b25b3ddcc212414f071fa5b4c3d049"
-    },
-    {
-      "path": "internal/cottenmax/engine/crypto_experiment_test.go",
-      "sha256_lf": "31f9e883b2e1c9412c9dd5acc3a8d17480c0b15548840a53fff37e47bcbd8d77"
+      "sha256_lf": "13f1016c25707c9c03705bb6776959d1909f90c600af400c79f20bd8cb845710"
     },
     {
       "path": "internal/cottenmax/engine/data/THIRD_PARTY.md",
@@ -1245,22 +897,6 @@
       "sha256_lf": "079b072f106a631cacbab9eefec01f853d598c0b1299046b3fd05c02dcec7417"
     },
     {
-      "path": "internal/cottenmax/engine/percentage_pacer.go",
-      "sha256_lf": "65fe788a8a99853a1195e9c7ab2de978e8f70d0eb0f30ff3176132105bf9f852"
-    },
-    {
-      "path": "internal/cottenmax/engine/percentage_pacer_test.go",
-      "sha256_lf": "ee8ea6b62d03093f5a378257e00dc39793483b0e18a0c0db67a1b3b71409dfe0"
-    },
-    {
-      "path": "internal/cottenmax/engine/query_rate.go",
-      "sha256_lf": "73d87e7b003df2987fd7529877fbecdf73b8ac35164325369f72d5a256f08380"
-    },
-    {
-      "path": "internal/cottenmax/engine/query_rate_test.go",
-      "sha256_lf": "609bdb226e9ac545c907eae78e56e7e520ce90645b59679438c581bbbaffad57"
-    },
-    {
       "path": "internal/cottenmax/engine/ranges.go",
       "sha256_lf": "ddb45e0cd2c34e5110cd62f8a49d0e5c6d802304c691ebd0c13bc74530189536"
     },
@@ -1306,27 +942,11 @@
     },
     {
       "path": "internal/cottenmax/probe.go",
-      "sha256_lf": "8b8bacd56d650760b0efc47b19dbc4d056a99385b9d201ff92e7c8af55e00cb3"
+      "sha256_lf": "20a239a4ecedacd2ed9d8e58e3974ab9061ca173bc724d0287c93dd35a629a79"
     },
     {
       "path": "internal/cottenmax/server.go",
       "sha256_lf": "bd1458ee75c6c9a8568f5ec89a50a59170e26256052f9f28fe36c10bc54017df"
-    },
-    {
-      "path": "internal/cottenmax/socket_buffers.go",
-      "sha256_lf": "0bc9be6ba9fea045332f8aed27faf8714191c89eafde974c294fdb7a4800c7ed"
-    },
-    {
-      "path": "internal/cottenmax/socket_buffers_test.go",
-      "sha256_lf": "264c568bc58cb6f6b57dadf7b628ec0cd2f15e48714cdbf702c1f6c83af165d2"
-    },
-    {
-      "path": "internal/cottenmax/traffic_profile.go",
-      "sha256_lf": "2157dd8bffa5d8c4a29305b0223574c42ae7febc8a59301b94186500617fe0d5"
-    },
-    {
-      "path": "internal/cottenmax/traffic_profile_test.go",
-      "sha256_lf": "9f0750a1821c487db00d0cc47f604f86ddc02a8deb7365201b3730b90cde1328"
     },
     {
       "path": "internal/dnscache/connection_regression_test.go",
@@ -2011,46 +1631,6 @@
     {
       "path": "scripts/diagnostics/collect-slowdown.sh",
       "sha256_lf": "36cd8eb82ac89ae9ea9c297d896ab5bce995de614027e3e1704852a6512e0f38"
-    },
-    {
-      "path": "scripts/experiments/max_matrix.py",
-      "sha256_lf": "94face76686c77b9e968412e19fe56f8877b00ed2cf23d3ff58d552c3c04acbc"
-    },
-    {
-      "path": "scripts/experiments/max_traffic_matrix.py",
-      "sha256_lf": "74d8cbbec01ac57dc95a4e4b1edf2ca21c7c6a0150966587fee16b6c62e31852"
-    },
-    {
-      "path": "scripts/experiments/normal_max_README.md",
-      "sha256_lf": "e481573043d53294536debf4782ac3b86333ed43612cc510396bd805b66ddd2b"
-    },
-    {
-      "path": "scripts/experiments/normal_max_android.toml",
-      "sha256_lf": "78fd5ef48e69380c21eb6ac8e6dfedef69d896cd9240b007b986f8a019ee15aa"
-    },
-    {
-      "path": "scripts/experiments/normal_max_combine.py",
-      "sha256_lf": "b7f61fdab5a37bc3cc6fbfe27ad0f184e6cca65dc1272ee49217f8531f710611"
-    },
-    {
-      "path": "scripts/experiments/normal_max_desktop.toml",
-      "sha256_lf": "22bcf51458f82897207ce1eca1e6a0ed1d87efc3c40789c2c8d236364fdea5bd"
-    },
-    {
-      "path": "scripts/experiments/normal_max_matrix.py",
-      "sha256_lf": "3acccd614073709cf2930cae2d03aaa62fcd8b143529c52128e9f401852937c3"
-    },
-    {
-      "path": "scripts/experiments/normal_max_summarize.py",
-      "sha256_lf": "2650fc28a6a08adad04028b8638bffa3e9ba49d2bc2aaa3eaa686bd906ef540a"
-    },
-    {
-      "path": "scripts/experiments/plot_low_percentages.py",
-      "sha256_lf": "e42e3ec5c16ed5d56c9721900e59dbf616929db721c1c4f5a9b6ff34bfc8ee60"
-    },
-    {
-      "path": "scripts/experiments/plot_traffic_profiles.py",
-      "sha256_lf": "2fe9e596b6ab3b05466ce0274e61267feacd91a46f7101d99fe64f0ad1eca854"
     },
     {
       "path": "server/embedded.go",

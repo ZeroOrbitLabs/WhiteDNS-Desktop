@@ -8,6 +8,10 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.15
+
+- **Embedded CottenDNS core aligned with the production server** (`v2026.11.04.181141-ac8e86e`, commit `ac8e86ed83a5`). The app previously embedded the app-engine line (`750670318c21`) carrying newer CottenMax traffic-profile/FEC changes the server does not run; client and server now run the same core revision. StormDNS and MasterDnsVPN are unchanged.
+
 ## What's new in desktop-v1.4.14
 
 - **Main page no longer shows 0 valid resolvers** while CottenDNS MTU testing is finding them; live progress counts, real standby list, and empty heartbeats cannot erase a known pool.

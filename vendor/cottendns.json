@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/WhiteDNS/CottenDNS",
-  "commit": "750670318c21ee90ae9fc50e67f44c620053f7ba",
+  "commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "directory": "CottenDNS",
-  "update": "DNS TTL/persistence and request-policy isolation corrections with bounded pending replies, retaining CottenMax Full/Low profiles and the existing server protocol.",
-  "base_commit": "750670318c21ee90ae9fc50e67f44c620053f7ba",
+  "update": "Aligned embedded CottenDNS core with production server v2026.11.04.181141-ac8e86e (was app-engine line 750670318c21 with newer CottenMax traffic-profile/FEC changes the server does not run).",
+  "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "source_snapshot": "CottenDNS/COTTEN_CORE_SNAPSHOT.json"
 }

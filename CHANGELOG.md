@@ -2,6 +2,12 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.15 — 2026-12-19
+
+- Aligned the embedded CottenDNS core with the production server revision `v2026.11.04.181141-ac8e86e` (commit `ac8e86ed83a5006ab320468daaebe759d9574da6`), replacing the app-engine line `750670318c21ee90ae9fc50e67f44c620053f7ba`. Both lines share the same base fixes; the app line additionally carried newer CottenMax traffic-profile/FEC/large-pool changes that the server binary does not include, which is the suspected cause of 100% loss after connecting with large resolver pools. Local 1.4.14 diagnostics (live MTU resolver state, counts format) are retained. StormDNS and MasterDnsVPN are untouched.
+
+Contributors: Muse (implementation).
+
 ## desktop-v1.4.14 — 2026-12-18
 
 - Fixed the main page showing 0 valid resolvers while CottenDNS MTU testing had already found valid ones: the counter now uses live MTU progress, CottenDNS emits resolver state during the scan (counts format, real standby/backup list), and empty heartbeats no longer erase a known pool.
