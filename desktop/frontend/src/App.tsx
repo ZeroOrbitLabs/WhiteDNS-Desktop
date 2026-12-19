@@ -1,5 +1,5 @@
 import { SoarFields, defaultSoarSettings } from "./SoarFields";
-import { APP_VERSION } from "./version";
+import { APP_VERSION, ENGINE_COMMITS } from "./version";
 import { QuickSetup } from "./QuickSetup";
 import { SocialLinks } from "./SocialLinks";
 import { TunnelLatency } from "./TunnelLatency";
@@ -1577,6 +1577,9 @@ function AppSidebar({
             <div className="min-w-0 group-data-[collapsible=icon]:hidden">
               <div className="truncate text-sm leading-snug font-medium">WhiteDNS</div>
               <p className="truncate text-sm leading-normal text-muted-foreground">v{APP_VERSION}</p>
+              <p className="truncate font-mono text-[10px] leading-normal text-muted-foreground" title={ENGINE_COMMITS.map(([name, commit]) => `${name} ${commit}`).join("\n")}>
+                {ENGINE_COMMITS.map(([name, commit]) => `${name} ${commit}`).join(" · ")}
+              </p>
             </div>
           </div>
           <ThemeSettingsMenu

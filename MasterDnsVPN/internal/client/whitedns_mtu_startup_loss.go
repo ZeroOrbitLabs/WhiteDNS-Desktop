@@ -421,7 +421,7 @@ func (c *Client) probeStartupMTULossAxis(ctx context.Context, conn Connection, a
 	}
 
 	var stats mtuLossProbeStats
-	transport, err := newUDPQueryTransport(conn.ResolverLabel)
+	transport, err := c.newUDPQueryTransport(ctx, conn.ResolverLabel)
 	if err != nil {
 		stats.Sent = samples
 		stats.Lost = samples

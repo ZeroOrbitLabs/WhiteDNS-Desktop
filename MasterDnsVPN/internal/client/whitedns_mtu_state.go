@@ -91,7 +91,13 @@ func (c *Client) syncSessionPolicyDerivedState() {
 	if c.syncedDownloadMTU > 0 {
 		c.syncedDownloadMTU = min(c.syncedDownloadMTU, c.cfg.MaxDownloadMTU)
 	}
+	syncedUploadMTU := c.syncedUploadMTU
+	syncedDownloadMTU := c.syncedDownloadMTU
 	c.mtuStateMu.Unlock()
+
+	if c.balancer != nil {
+		c.balancer.SetSessionSynchronizedMTU(syncedUploadMTU, syncedDownloadMTU)
+	}
 
 	c.applySessionCompressionPolicy()
 

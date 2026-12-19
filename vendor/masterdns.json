@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/masterking32/MasterDnsVPN",
-  "commit": "d9f048244ab6db5fd4029b7776692f54f8d59f9b",
+  "commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502",
   "directory": "MasterDnsVPN",
-  "update": "NOT yet aligned with production server 7198b45b86c7 (2026-11-18): rebase of local Desktop patches onto that commit conflicts in internal/client/balancer.go (15), internal/client/mtu.go (11), internal/config/client.go (4), internal/client/session.go, internal/client/client.go, internal/client/balancer_test.go and client_resolvers.simple. Upstream FastStart/pool-lifecycle rewrite overlaps local fixes; needs a dedicated reviewed merge, not a mechanical one.",
-  "base_commit": "d9f048244ab6db5fd4029b7776692f54f8d59f9b",
+  "update": "Aligned embedded MasterDnsVPN source with production server commit 7198b45b86c7 (2026-11-18) via option 1: upstream tree taken as base, prior WhiteDNS local logic extracted into whitedns_*.go files with minimal hooks in upstream files. Upstream FastStart/discovery/pool-lifecycle is opt-in only via WHITEDNS_MASTER_FAST_START (default off); with it off the preserved local early-start MTU flow runs exactly as before. Local defaults preserved (strategy 3, packet duplication 1, setup duplication 3, AUTO_SAVE_RANKED_RESOLVERS off).",
+  "base_commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502",
   "server_commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502"
 }

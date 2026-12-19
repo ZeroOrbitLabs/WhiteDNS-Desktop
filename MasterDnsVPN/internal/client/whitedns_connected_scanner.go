@@ -116,7 +116,7 @@ func (c *Client) buildScannerConnections(resolvers []config.ResolverAddress) []C
 	for _, domain := range c.cfg.Domains {
 		for _, resolver := range resolvers {
 			label := formatResolverEndpoint(resolver.IP, resolver.Port)
-			key := makeConnectionKey(resolver.IP, resolver.Port, domain)
+			key := string(makeConnectionKey(resolver.IP, resolver.Port, domain))
 			if _, exists := seen[key]; exists {
 				continue
 			}

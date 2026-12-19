@@ -13,7 +13,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,10 +33,12 @@ const (
 )
 
 type Client struct {
-	cfg      config.ClientConfig
-	log      *logger.Logger
-	codec    *security.Codec
-	balancer *Balancer
+	cfg       config.ClientConfig
+	log       *logger.Logger
+	codec     *security.Codec
+	balancer  *Balancer
+	pool      *ResolverPool
+	bgLimiter *BackgroundQueryLimiter
 
 	successMTUChecks  bool
 	udpBufferPool     sync.Pool
@@ -77,6 +78,7 @@ type Client struct {
 	mtuScanControlFile                    string
 	fullInitialMTUScan                    bool
 	skipInitialMTUScan                    bool
+	fastStartEnabled                      bool
 	mtuProbeFunc                          func(context.Context, Connection, int) (mtuConnectionProbeResult, mtuRejectReason)
 	mtuStartupLossProbeFunc               func(context.Context, Connection, mtuProbeAxis, int, int, int, time.Duration) mtuLossProbeStats
 	mtuRecheckOnce                        sync.Once
@@ -106,6 +108,7 @@ type Client struct {
 	sessionResetPending   atomic.Bool
 	runtimeResetPending   atomic.Bool
 	resolverHealthStarted atomic.Bool
+	runtimeStatsStarted   atomic.Bool
 	sessionResetSignal    chan struct{}
 	rxDroppedPackets      atomic.Uint64
 	lastRXDropLogUnix     atomic.Int64
@@ -157,6 +160,9 @@ type Client struct {
 
 	// SOCKS5 brute-force rate limiter
 	socksRateLimit *socksRateLimiter
+
+	// Background ranked resolver persistence writer
+	rankedWriter *RankedPersistenceWriter
 }
 
 // clientStreamTXPacket represents a queued packet pending transmission or retransmission.
@@ -267,11 +273,16 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		responseMode = mtuProbeBase64Reply
 	}
 
+	pool := NewResolverPool(cfg.MaxActiveResolvers, log)
+	balancer := NewBalancer(cfg.ResolverBalancingStrategy, log, pool)
+
 	c := &Client{
 		cfg:                 cfg,
 		log:                 log,
 		codec:               codec,
-		balancer:            NewBalancer(cfg.ResolverBalancingStrategy, log),
+		balancer:            balancer,
+		pool:                pool,
+		bgLimiter:           NewBackgroundQueryLimiter(15.0, 15),
 		uploadCompression:   uint8(cfg.UploadCompressionType),
 		downloadCompression: uint8(cfg.DownloadCompressionType),
 		mtuCryptoOverhead:   mtuCryptoOverhead(cfg.DataEncryptionMethod),
@@ -284,7 +295,6 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		},
 		resolverConns:                         make(map[string]chan pooledUDPConn),
 		resolverAddrCache:                     make(map[string]*net.UDPAddr),
-		resolverClass:                         make(map[string]resolverClassification),
 		mtuTestRetries:                        cfg.MTUTestRetries,
 		mtuTestTimeout:                        time.Duration(cfg.MTUTestTimeout * float64(time.Second)),
 		mtuSaveToFile:                         cfg.SaveMTUServersToFile,
@@ -296,13 +306,6 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		mtuReactiveAddedServerLogFormat:       cfg.MTUReactiveAddedServerLogFormat,
 		streamResolverFailoverResendThreshold: cfg.StreamResolverFailoverResendThreshold,
 		streamResolverFailoverCooldown:        time.Duration(cfg.StreamResolverFailoverCooldownSec * float64(time.Second)),
-		mtuScanControlFile:                    os.Getenv(mtuScanControlEnv),
-		fullInitialMTUScan:                    whitednsBoolEnv(fullInitialMTUScanEnv),
-		skipInitialMTUScan:                    whitednsBoolEnv(skipInitialMTUScanEnv),
-		scannerReportPath:                     os.Getenv(scannerReportEnv),
-		scannerInputPath:                      os.Getenv(scannerInputEnv),
-		scannerReportSeen:                     make(map[string]struct{}),
-		lastMTUProgressPercent:                -1,
 
 		// Workers config
 		tunnelRX_TX_Workers:     cfg.RX_TX_Workers,
@@ -341,11 +344,43 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		c.streamResolverFailoverCooldown = time.Second
 	}
 
+	c.balancer.SetMaxActiveResolvers(cfg.MaxActiveResolvers)
 	c.balancer.SetStreamFailoverConfig(c.streamResolverFailoverResendThreshold, c.streamResolverFailoverCooldown)
 	c.balancer.SetAutoDisableConfig(
 		cfg.AutoDisableTimeoutServers,
 		time.Duration(cfg.AutoDisableTimeoutWindowSeconds*float64(time.Second)),
 	)
+
+	maxRanked := cfg.MaxActiveResolvers * 2
+	if maxRanked < 32 {
+		maxRanked = 32
+	}
+	c.rankedWriter = newRankedPersistenceWriter(
+		RankedPersistenceConfig{
+			Enabled:       cfg.AutoSaveRankedResolvers,
+			ResolversPath: cfg.ResolversPath(),
+			MaxRanked:     maxRanked,
+		},
+		c.log,
+		func(maxCount int) []config.ResolverAddress {
+			if c.pool != nil {
+				return c.pool.RankedEndpoints(maxCount)
+			}
+			if c.balancer != nil {
+				return c.balancer.GetRankedEndpoints(maxCount)
+			}
+			return nil
+		},
+		config.UpdateResolversFileWithRanked,
+	)
+
+	if c.pool != nil {
+		c.pool.SetOnPoolChanged(func() {
+			if c.rankedWriter != nil {
+				c.rankedWriter.NotifyDirty()
+			}
+		})
+	}
 
 	c.balancer.SetResolverDisabledHandler(func(conn *Connection, cause string) {
 		c.appendMTURemovedServerLine(conn, cause)
@@ -356,39 +391,7 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 	})
 
 	c.pingManager = newPingManager(c)
-	c.debugf(
-		"client config loaded: resolvers=%d domains=%d strategy=%d packet_dup=%d setup_dup=%d mtu_up=%d..%d mtu_down=%d..%d mtu_retries=%d mtu_timeout=%.3gs mtu_parallel=%d full_initial_mtu_scan=%t skip_initial_mtu_scan=%t startup_loss_enabled=%t startup_loss_samples=%d startup_loss_max=%d startup_loss_candidates=%d mtu_recheck_enabled=%t mtu_recheck_interval=%dm auto_disable=%t auto_disable_window=%.3gs workers=%d process_workers=%d rx_channel=%d socks_udp_timeout=%.3gs ping_intervals=%.3g/%.3g/%.3g/%.3g",
-		len(cfg.Resolvers),
-		len(cfg.Domains),
-		cfg.ResolverBalancingStrategy,
-		cfg.PacketDuplicationCount,
-		cfg.SetupPacketDuplicationCount,
-		cfg.MinUploadMTU,
-		cfg.MaxUploadMTU,
-		cfg.MinDownloadMTU,
-		cfg.MaxDownloadMTU,
-		cfg.MTUTestRetries,
-		cfg.MTUTestTimeout,
-		cfg.EffectiveMTUTestParallelism(),
-		c.fullInitialMTUScan,
-		c.skipInitialMTUScan,
-		cfg.MTUStartupLossVerifyEnabled,
-		cfg.MTUStartupLossVerifySamples,
-		cfg.MTUStartupLossVerifyMaxLossPercent,
-		cfg.MTUStartupLossVerifyCandidates,
-		cfg.MTURecheckEnabled,
-		cfg.MTURecheckIntervalMinutes,
-		cfg.AutoDisableTimeoutServers,
-		cfg.AutoDisableTimeoutWindowSeconds,
-		cfg.RX_TX_Workers,
-		cfg.TunnelProcessWorkers,
-		cfg.EffectiveRXChannelSize(),
-		cfg.SOCKSUDPAssociateReadTimeoutSeconds,
-		cfg.PingAggressiveIntervalSeconds,
-		cfg.PingLazyIntervalSeconds,
-		cfg.PingCooldownIntervalSeconds,
-		cfg.PingColdIntervalSeconds,
-	)
+	c.initWhiteDNSState()
 	return c
 }
 
@@ -411,6 +414,7 @@ func (c *Client) nextSessionInitRetryDelay(failures int) time.Duration {
 
 // Run starts the main execution loop of the client.
 func (c *Client) Run(ctx context.Context) error {
+	defer c.Close()
 	c.successMTUChecks = false
 	c.log.Infof("\U0001F504 <cyan>Starting main runtime loop...</cyan>")
 	sessionInitRetryDelay := time.Duration(0)
@@ -427,13 +431,6 @@ func (c *Client) Run(ctx context.Context) error {
 			return nil
 		default:
 			if !c.successMTUChecks {
-				c.debugf(
-					"entering initial MTU stage: total_resolvers=%d active=%d full_initial_mtu_scan=%t skip_initial_mtu_scan=%t",
-					c.balancer.TotalCount(),
-					len(c.balancer.ActiveConnections()),
-					c.fullInitialMTUScan,
-					c.skipInitialMTUScan,
-				)
 				if err := c.runInitialMTUStage(ctx); err != nil {
 					c.log.Errorf("<red>MTU tests failed: %v</red>", err)
 					c.successMTUChecks = false
@@ -463,13 +460,6 @@ func (c *Client) Run(ctx context.Context) error {
 				}
 
 				c.successMTUChecks = true
-				c.debugf(
-					"initial MTU stage complete: synced_upload=%d synced_download=%d upload_chars=%d active=%d",
-					mtuState.UploadMTU,
-					mtuState.DownloadMTU,
-					mtuState.UploadChars,
-					len(c.balancer.ActiveConnections()),
-				)
 				c.startMTURecheckLoop(ctx)
 				if c.resolverHealthStarted.CompareAndSwap(false, true) {
 					go c.runResolverHealthLoop(ctx)
@@ -523,6 +513,12 @@ func (c *Client) Run(ctx context.Context) error {
 				if handled, err := c.runScannerAfterConnectIfNeeded(ctx); handled {
 					return err
 				}
+
+				if c.runtimeStatsStarted.CompareAndSwap(false, true) {
+					go c.runRuntimeStatsLoop(ctx)
+				}
+				c.startInteractiveConsoleListener(ctx)
+				c.printRuntimeStatsHint()
 			}
 
 			select {
@@ -648,4 +644,35 @@ func (c *Client) HandleErrorDrop(packet VpnProto.Packet) error {
 
 func (c *Client) HandleMTUResponse(packet VpnProto.Packet) error {
 	return nil
+}
+
+// Close gracefully flushes and stops Client-owned background services.
+func (c *Client) Close() {
+	if c == nil {
+		return
+	}
+	if c.rankedWriter != nil {
+		c.rankedWriter.Close()
+	}
+}
+
+func (c *Client) SetBackgroundQueryLimiter(limiter *BackgroundQueryLimiter) {
+	if c == nil {
+		return
+	}
+	c.bgLimiter = limiter
+}
+
+func (c *Client) BackgroundQueryLimiter() *BackgroundQueryLimiter {
+	if c == nil {
+		return nil
+	}
+	return c.bgLimiter
+}
+
+func (c *Client) acquireBackgroundQuery(ctx context.Context) error {
+	if c == nil || c.bgLimiter == nil {
+		return nil
+	}
+	return c.bgLimiter.Acquire(ctx)
 }

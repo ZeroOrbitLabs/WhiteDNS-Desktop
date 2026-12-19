@@ -2,6 +2,14 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.17 — 2026-12-19
+
+- MasterDnsVPN embedded engine updated to the production server commit `7198b45b86c7def2e226e41bcca3eca8ca2ea502`. Local WhiteDNS logic was extracted into `whitedns_*.go` files; upstream FastStart is disabled by default behind `WHITEDNS_MASTER_FAST_START` so the prior early-MTU fix logic is preserved exactly.
+- Sidebar now shows exact embedded engine commits matching the server: CottenDNS `ac8e86ed83a5`, StormDNS `87348df5b11f`, MasterDnsVPN `7198b45b86c7`, Soar `v0.2.6`.
+- CottenDNS round-trip display fix (1.4.16) verified for Proxy, VPN and TUN modes.
+
+Contributors: Muse (implementation), Claude (review).
+
 ## desktop-v1.4.16 — 2026-12-19
 
 - Fixed the round-trip chart showing 100% loss / Retrying and the Google ping failing with "no acceptable authentication methods" while the tunnel carried real traffic. Root cause: the internal probe read the selected profile's raw SOCKS auth fields, but the local mixed inbound is built from effective runtime settings (for CottenDNS, auth comes from the CottenDNS options), so the probe offered no-auth to a password inbound and SOCKS negotiation failed. The probe now derives effective CottenDNS settings; StormDNS/MasterDnsVPN probe behavior is unchanged. Display-only; no connection, engine, StormDNS or MasterDnsVPN logic changed.

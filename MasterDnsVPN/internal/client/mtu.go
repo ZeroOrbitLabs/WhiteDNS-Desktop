@@ -72,21 +72,27 @@ type mtuScanCounters struct {
 	valid          atomic.Int32
 	rejectUpload   atomic.Int32
 	rejectDownload atomic.Int32
+	mu             sync.Mutex
+	validEndpoints map[EndpointKey]struct{}
+	uniqueValid    atomic.Int32
 }
 
-type mtuScanResult struct {
-	index int
-	conn  Connection
+func (m *mtuScanCounters) recordValid(endpoint EndpointKey) int32 {
+	m.valid.Add(1)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.validEndpoints == nil {
+		m.validEndpoints = make(map[EndpointKey]struct{})
+	}
+	if _, exists := m.validEndpoints[endpoint]; !exists {
+		m.validEndpoints[endpoint] = struct{}{}
+		return m.uniqueValid.Add(1)
+	}
+	return m.uniqueValid.Load()
 }
 
-type mtuDecision struct {
-	active        bool
-	reason        mtuRejectReason
-	rejectValue   int
-	uploadBytes   int
-	uploadChars   int
-	downloadBytes int
-	resolveTime   time.Duration
+func (m *mtuScanCounters) uniqueValidCount() int32 {
+	return m.uniqueValid.Load()
 }
 
 func (c *Client) optimizeMTUResolvers(connections []Connection) ([]Connection, int, int, int) {
@@ -319,175 +325,119 @@ func (c *Client) optimizeMTUResolvers(connections []Connection) ([]Connection, i
 	return summarizeValidMTUConnections(trulyFinalConns)
 }
 
-func (c *Client) runInitialMTUStage(ctx context.Context) error {
-	if err := c.RunInitialMTUTests(ctx); err != nil {
-		return err
+func (c *Client) newDiscoveryConfig() DiscoveryConfig {
+	totalConns := 0
+	if c.pool != nil {
+		totalConns = c.pool.TotalCount()
+	} else if c.balancer != nil {
+		totalConns = c.balancer.TotalCount()
 	}
-	return nil
+
+	uniqueEndpoints := make(map[string]struct{})
+	var conns []Connection
+	if c.pool != nil {
+		conns = c.pool.AllConnections()
+	} else if c.balancer != nil {
+		conns = c.balancer.AllConnections()
+	}
+	for _, conn := range conns {
+		uniqueEndpoints[conn.ResolverLabel] = struct{}{}
+	}
+	if len(uniqueEndpoints) == 0 {
+		for _, r := range c.cfg.Resolvers {
+			uniqueEndpoints[fmt.Sprintf("%s:%d", r.IP, r.Port)] = struct{}{}
+		}
+	}
+	totalUnique := len(uniqueEndpoints)
+
+	// Full scanning changes readiness only, never continuing endpoint coverage.
+	targetResolvers := min(totalUnique, max(1, c.cfg.RX_TX_Workers))
+	// WhiteDNS: FastStart is opt-in via WHITEDNS_MASTER_FAST_START (default
+	// off), not tied to RecheckInactiveServersEnabled. See whitedns_faststart.go.
+	fastStart := c.whiteDNSFastStartEnabled()
+
+	parallelism := c.cfg.EffectiveMTUTestParallelism()
+	if parallelism < 1 {
+		parallelism = 1
+	}
+	if totalConns > 0 && parallelism > totalConns {
+		parallelism = totalConns
+	}
+
+	burstCount := c.cfg.MicroBurstPacketCount
+	if burstCount < 2 {
+		burstCount = 6
+	}
+
+	burstParallelism := c.cfg.MicroBurstParallelism
+	if burstParallelism < 1 {
+		burstParallelism = 8
+	}
+
+	return DiscoveryConfig{
+		FastStart:             fastStart,
+		TargetResolvers:       targetResolvers,
+		Parallelism:           parallelism,
+		MaxActiveResolvers:    c.cfg.MaxActiveResolvers,
+		MicroBurstEnabled:     c.cfg.MicroBurstTestEnabled,
+		MicroBurstPacketCount: burstCount,
+		MicroBurstParallelism: burstParallelism,
+		MicroBurstTimeout:     c.resolverHealthProbeTimeout(),
+		Domains:               c.cfg.Domains,
+		UploadCaps:            c.precomputeUploadCaps(),
+		OnMTUSuccess: func(conn Connection) {
+			c.appendMTUSuccessLine(&conn)
+		},
+	}
 }
 
 func (c *Client) RunInitialMTUTests(ctx context.Context) error {
-	if c == nil || c.balancer == nil {
-		return ErrNoValidConnections
+	// WhiteDNS: preserve the local early-start MTU flow unless upstream
+	// FastStart/discovery is explicitly enabled.
+	if c.useWhiteDNSInitialMTU() {
+		return c.runWhiteDNSInitialMTUTests(ctx)
 	}
-	if c.balancer.TotalCount() == 0 {
-		return ErrNoValidConnections
-	}
-	if c.skipInitialMTUScan {
-		return c.activateTrustedInitialMTUConnections()
-	}
-	c.debugf(
-		"initial MTU tests starting: mode=%s total_resolvers=%d packet_dup=%d setup_dup=%d mtu_parallel=%d timeout=%s",
-		map[bool]string{true: "full-scan", false: "early-start"}[c.fullInitialMTUScan],
-		c.balancer.TotalCount(),
-		c.cfg.PacketDuplicationCount,
-		c.cfg.SetupPacketDuplicationCount,
-		c.cfg.EffectiveMTUTestParallelism(),
-		c.mtuTestTimeout,
-	)
-	c.resetResolverClassificationsPending(c.balancer.AllConnections())
-	if c.fullInitialMTUScan {
-		return c.runFullMTUTests(ctx)
-	}
-	return c.runEarlyStartMTUTests(ctx)
-}
-
-func (c *Client) activateTrustedInitialMTUConnections() error {
-	connections := c.balancer.AllConnections()
-	if len(connections) == 0 {
+	if c.balancer == nil && c.pool == nil {
 		return ErrNoValidConnections
 	}
 
-	uploadMTU := trustedInitialMTU(c.cfg.MaxUploadMTU, c.cfg.MinUploadMTU)
-	downloadMTU := trustedInitialMTU(c.cfg.MaxDownloadMTU, c.cfg.MinDownloadMTU)
-	if uploadMTU <= 0 || downloadMTU <= 0 {
-		return ErrNoValidConnections
+	var scanConnections []Connection
+	if c.balancer != nil {
+		scanConnections = c.balancer.AllConnections()
+	} else if c.pool != nil {
+		scanConnections = c.pool.AllConnections()
 	}
-	uploadChars := c.encodedCharsForPayload(uploadMTU)
-	if uploadChars <= 0 {
-		uploadChars = uploadMTU
-	}
-
-	c.debugf(
-		"skipping initial MTU scan with trusted resolver state: total=%d upload=%d download=%d upload_chars=%d",
-		len(connections),
-		uploadMTU,
-		downloadMTU,
-		uploadChars,
-	)
-	if c.log != nil {
-		c.log.Infof(
-			"<green>Skipping initial MTU tests with trusted resolver MTU: upload=<cyan>%d</cyan>, download=<cyan>%d</cyan></green>",
-			uploadMTU,
-			downloadMTU,
-		)
-	}
-
-	c.resetResolverClassificationsPending(connections)
-	c.prepareMTUSuccessOutputFile()
-	c.logConnectionProgress("mtu", 80, "completed", len(connections), "total", len(connections), "valid", len(connections), "rejected", 0)
-
-	active := make([]Connection, 0, len(connections))
-	for _, conn := range connections {
-		if conn.Key == "" {
-			continue
-		}
-		conn.UploadMTUBytes = uploadMTU
-		conn.UploadMTUChars = uploadChars
-		conn.DownloadMTUBytes = downloadMTU
-		conn.IsValid = true
-		_ = c.balancer.ApplyMTUProbeResult(conn.Key, conn.UploadMTUBytes, conn.UploadMTUChars, conn.DownloadMTUBytes, 0, true)
-		c.markResolverValid(conn.Key)
-		c.appendMTUSuccessLine(&conn)
-		active = append(active, conn)
-	}
-	if len(active) == 0 {
-		return ErrNoValidConnections
-	}
-
-	c.applySyncedMTUState(uploadMTU, downloadMTU, uploadChars)
-	c.appendMTUUsageSeparatorOnce()
-	c.logConnectionProgress("selecting", 85, "valid", len(active))
-	c.logMTUCompletion(active)
-	c.logResolverRuntimeState()
-	return nil
-}
-
-func trustedInitialMTU(values ...int) int {
-	for _, value := range values {
-		if value > 0 {
-			return value
-		}
-	}
-	return 0
-}
-
-func pluralSuffix(count int) string {
-	if count == 1 {
-		return ""
-	}
-	return "s"
-}
-
-func (c *Client) runFullMTUTests(ctx context.Context) error {
-	scanConnections := c.balancer.AllConnections()
 	if len(scanConnections) == 0 {
 		return ErrNoValidConnections
 	}
 
-	uploadCaps := c.precomputeUploadCaps()
-	workerCount := min(max(1, c.cfg.EffectiveMTUTestParallelism()), len(scanConnections))
-	c.debugf("full MTU scan configured: total=%d workers=%d", len(scanConnections), workerCount)
+	cfg := c.newDiscoveryConfig()
+	workerCount := min(max(1, cfg.Parallelism), len(scanConnections))
 	c.logMTUStart(workerCount)
 	c.prepareMTUSuccessOutputFile()
 
-	counters := &mtuScanCounters{}
-	c.logMTUProgress(counters, len(scanConnections))
-	if workerCount <= 1 {
-		for idx := range scanConnections {
-			if err := ctx.Err(); err != nil {
-				return nil
-			}
-			if !c.waitIfMTUScanPaused(ctx) {
-				return nil
-			}
-			conn := scanConnections[idx]
-			c.runConnectionMTUTest(ctx, conn, idx+1, len(scanConnections), uploadCaps[conn.Domain], counters)
-		}
-	} else {
-		jobs := make(chan int, len(scanConnections))
-		var wg sync.WaitGroup
-		for range workerCount {
-			wg.Go(func() {
-				for idx := range jobs {
-					if err := ctx.Err(); err != nil {
-						return
-					}
-					if !c.waitIfMTUScanPaused(ctx) {
-						return
-					}
-					conn := scanConnections[idx]
-					c.runConnectionMTUTest(ctx, conn, idx+1, len(scanConnections), uploadCaps[conn.Domain], counters)
-				}
-			})
-		}
-
-		for idx := range scanConnections {
-			select {
-			case <-ctx.Done():
-				close(jobs)
-				wg.Wait()
-				return nil
-			case jobs <- idx:
-			}
-		}
-		close(jobs)
-		wg.Wait()
+	prober := NewUDPResolverProber(c)
+	pool := c.pool
+	if pool == nil && c.balancer != nil {
+		pool = c.balancer.pool
 	}
 
-	activeConns := c.balancer.ActiveConnections()
+	engine := NewDiscoveryEngine(cfg, prober, pool, c.log)
+	if err := engine.Run(ctx, scanConnections); err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return fmt.Errorf("initial mtu discovery cancelled: %w", ctx.Err())
+		}
+		return err
+	}
+
+	var activeConns []Connection
+	if c.balancer != nil {
+		activeConns = c.balancer.ActiveConnections()
+	} else if pool != nil {
+		activeConns = pool.ActiveResolvers()
+	}
+
 	validConns, minUpload, minDownload, minUploadChars := c.optimizeMTUResolvers(activeConns)
-	c.logConnectionProgress("selecting", 85, "valid", len(validConns))
 	if len(validConns) == 0 {
 		if c.log != nil {
 			c.log.Errorf("<red>No valid connections found after MTU testing!</red>")
@@ -498,340 +448,16 @@ func (c *Client) runFullMTUTests(ctx context.Context) error {
 	c.applySyncedMTUState(minUpload, minDownload, minUploadChars)
 	c.appendMTUUsageSeparatorOnce()
 	c.logMTUCompletion(validConns)
-	c.logResolverRuntimeState()
-	c.debugf(
-		"full MTU scan complete: %s synced_upload=%d synced_download=%d upload_chars=%d",
-		debugConnectionSummary(validConns, 8),
-		minUpload,
-		minDownload,
-		minUploadChars,
-	)
+
+	if cfg.FastStart && pool != nil {
+		remaining := pool.CoverageStats().RemainingUntested
+		if remaining > 0 && c.log != nil {
+			c.log.Infof("⚡ <green>FastStart:</green> Initial connection ready with <cyan>%d</cyan> resolver(s). Background recheck will discover and test remaining <cyan>%d</cyan> resolver(s).", len(validConns), remaining)
+		}
+	}
+
+	c.NotifyRankedResolversDirty()
 	return nil
-}
-
-func (c *Client) runEarlyStartMTUTests(ctx context.Context) error {
-	scanConnections := c.balancer.AllConnections()
-	if len(scanConnections) == 0 {
-		return ErrNoValidConnections
-	}
-
-	uploadCaps := c.precomputeUploadCaps()
-	workerCount := min(max(1, c.cfg.EffectiveMTUTestParallelism()), len(scanConnections))
-	c.logMTUStart(workerCount)
-	c.prepareMTUSuccessOutputFile()
-
-	counters := &mtuScanCounters{}
-	c.logMTUProgress(counters, len(scanConnections))
-	results := c.startMTUProbeScan(ctx, scanConnections, uploadCaps, workerCount, counters)
-	target := c.initialMTUEarlyStartTarget(len(scanConnections))
-	c.debugf(
-		"early-start MTU scan configured: total=%d workers=%d early_target=%d packet_dup=%d setup_dup=%d",
-		len(scanConnections),
-		workerCount,
-		target,
-		c.cfg.PacketDuplicationCount,
-		c.cfg.SetupPacketDuplicationCount,
-	)
-	validConns := make([]Connection, 0, target)
-
-	for result := range results {
-		if result.conn.IsValid {
-			validConns = append(validConns, result.conn)
-			c.debugf(
-				"early-start MTU valid resolver: resolver=%s domain=%s up=%d down=%d valid=%d target=%d",
-				result.conn.ResolverLabel,
-				result.conn.Domain,
-				result.conn.UploadMTUBytes,
-				result.conn.DownloadMTUBytes,
-				len(validConns),
-				target,
-			)
-		}
-		if len(validConns) >= target {
-			if err := c.activateInitialMTUSelection(validConns); err != nil {
-				return err
-			}
-			if len(validConns) < len(scanConnections) {
-				if c.log != nil {
-					c.log.Infof(
-						"<green>⚡ Starting after <cyan>%d</cyan> valid resolvers; remaining MTU probes continue in the background</green>",
-						len(validConns),
-					)
-				}
-				c.debugf(
-					"early-start threshold reached: target=%d selected=%s remaining_probe_count_at_least=%d",
-					target,
-					debugConnectionSummary(validConns, 8),
-					max(0, len(scanConnections)-len(validConns)),
-				)
-				go c.finishMTUScanInBackground(results)
-			}
-			return nil
-		}
-	}
-
-	if len(validConns) == 0 {
-		if c.log != nil {
-			c.log.Errorf("<red>No valid connections found after MTU testing!</red>")
-		}
-		return ErrNoValidConnections
-	}
-	return c.activateInitialMTUSelection(validConns)
-}
-
-func (c *Client) startMTUProbeScan(ctx context.Context, scanConnections []Connection, uploadCaps map[string]int, workerCount int, counters *mtuScanCounters) <-chan mtuScanResult {
-	total := len(scanConnections)
-	results := make(chan mtuScanResult, max(1, workerCount))
-
-	if workerCount <= 1 {
-		go func() {
-			defer close(results)
-			for idx := range scanConnections {
-				if ctx.Err() != nil {
-					return
-				}
-				if !c.waitIfMTUScanPaused(ctx) {
-					return
-				}
-				conn := scanConnections[idx]
-				scanned := c.runConnectionMTUTestDetached(ctx, conn, idx+1, total, uploadCaps[conn.Domain], counters)
-				select {
-				case results <- mtuScanResult{index: idx, conn: scanned}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-		return results
-	}
-
-	jobs := make(chan int, mtuJobBufferSize(workerCount, total))
-	var wg sync.WaitGroup
-	for range workerCount {
-		wg.Go(func() {
-			for idx := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				if !c.waitIfMTUScanPaused(ctx) {
-					return
-				}
-				conn := scanConnections[idx]
-				scanned := c.runConnectionMTUTestDetached(ctx, conn, idx+1, total, uploadCaps[conn.Domain], counters)
-				select {
-				case results <- mtuScanResult{index: idx, conn: scanned}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
-
-	go func() {
-		defer close(results)
-		for idx := range scanConnections {
-			select {
-			case <-ctx.Done():
-				close(jobs)
-				wg.Wait()
-				return
-			case jobs <- idx:
-			}
-		}
-		close(jobs)
-		wg.Wait()
-	}()
-
-	return results
-}
-
-func mtuJobBufferSize(workerCount int, total int) int {
-	if total <= 0 {
-		return 0
-	}
-	size := max(1, workerCount*2)
-	if size > total {
-		return total
-	}
-	return size
-}
-
-func (c *Client) initialMTUEarlyStartTarget(total int) int {
-	if total <= 1 {
-		return total
-	}
-	target := c.cfg.PacketDuplicationCount
-	if c.cfg.SetupPacketDuplicationCount > target {
-		target = c.cfg.SetupPacketDuplicationCount
-	}
-	if target < 3 {
-		target = 3
-	}
-	if target > 16 {
-		target = 16
-	}
-	if target > total {
-		target = total
-	}
-	return target
-}
-
-func (c *Client) activateInitialMTUSelection(validConns []Connection) error {
-	selectedConns, minUpload, minDownload, minUploadChars := c.optimizeMTUResolvers(validConns)
-	if len(selectedConns) == 0 {
-		return ErrNoValidConnections
-	}
-	c.debugf(
-		"activating initial MTU selection: candidates=%d selected=%s synced_upload=%d synced_download=%d upload_chars=%d",
-		len(validConns),
-		debugConnectionSummary(selectedConns, 8),
-		minUpload,
-		minDownload,
-		minUploadChars,
-	)
-	selected := make(map[string]struct{}, len(selectedConns))
-	for _, conn := range selectedConns {
-		selected[conn.Key] = struct{}{}
-		uploadChars := conn.UploadMTUChars
-		if uploadChars <= 0 {
-			uploadChars = c.encodedCharsForPayload(conn.UploadMTUBytes)
-		}
-		_ = c.balancer.ApplyMTUProbeResult(
-			conn.Key,
-			conn.UploadMTUBytes,
-			uploadChars,
-			conn.DownloadMTUBytes,
-			conn.MTUResolveTime,
-			true,
-		)
-		c.markResolverValid(conn.Key)
-	}
-	for _, conn := range validConns {
-		if _, ok := selected[conn.Key]; !ok {
-			c.storeInactiveMTUConnection(conn)
-		}
-	}
-
-	c.applySyncedMTUState(minUpload, minDownload, minUploadChars)
-	c.appendMTUUsageSeparatorOnce()
-	c.logConnectionProgress("selecting", 85, "valid", len(selectedConns))
-	c.logMTUCompletion(selectedConns)
-	c.logResolverRuntimeState()
-	return nil
-}
-
-func (c *Client) finishMTUScanInBackground(results <-chan mtuScanResult) {
-	if c == nil {
-		for range results {
-		}
-		return
-	}
-	processed := 0
-	activated := 0
-	inactive := 0
-	invalid := 0
-	lowMTU := 0
-	c.debugf("background MTU scan started")
-	for result := range results {
-		processed++
-		conn := result.conn
-		activate := c.shouldActivateBackgroundMTUConnection(conn)
-		if activate {
-			activated++
-			c.activateBackgroundMTUConnection(conn)
-			c.debugf(
-				"background MTU resolver activated: resolver=%s domain=%s up=%d down=%d",
-				conn.ResolverLabel,
-				conn.Domain,
-				conn.UploadMTUBytes,
-				conn.DownloadMTUBytes,
-			)
-		} else {
-			inactive++
-			if !conn.IsValid {
-				invalid++
-			} else {
-				mtuState := c.mtuStateSnapshot()
-				if conn.UploadMTUBytes < mtuState.UploadMTU || conn.DownloadMTUBytes < mtuState.DownloadMTU {
-					lowMTU++
-				}
-			}
-			c.debugf(
-				"background MTU resolver kept inactive: resolver=%s domain=%s valid=%t up=%d down=%d synced=%d/%d",
-				conn.ResolverLabel,
-				conn.Domain,
-				conn.IsValid,
-				conn.UploadMTUBytes,
-				conn.DownloadMTUBytes,
-				c.mtuStateSnapshot().UploadMTU,
-				c.mtuStateSnapshot().DownloadMTU,
-			)
-			c.storeInactiveMTUConnection(conn)
-		}
-	}
-	if processed > 0 {
-		c.logResolverRuntimeState()
-	}
-	c.debugf(
-		"background MTU scan finished: processed=%d activated=%d inactive=%d invalid=%d low_mtu=%d active_now=%d",
-		processed,
-		activated,
-		inactive,
-		invalid,
-		lowMTU,
-		len(c.balancer.ActiveConnections()),
-	)
-}
-
-func (c *Client) shouldActivateBackgroundMTUConnection(conn Connection) bool {
-	if c == nil || !conn.IsValid || conn.Key == "" {
-		return false
-	}
-	mtuState := c.mtuStateSnapshot()
-	if mtuState.UploadMTU <= 0 || mtuState.DownloadMTU <= 0 {
-		return false
-	}
-	return conn.UploadMTUBytes >= mtuState.UploadMTU && conn.DownloadMTUBytes >= mtuState.DownloadMTU
-}
-
-func (c *Client) activateBackgroundMTUConnection(conn Connection) {
-	if c == nil || conn.Key == "" {
-		return
-	}
-	uploadChars := conn.UploadMTUChars
-	if uploadChars <= 0 {
-		uploadChars = c.encodedCharsForPayload(conn.UploadMTUBytes)
-	}
-	_ = c.balancer.ApplyMTUProbeResult(
-		conn.Key,
-		conn.UploadMTUBytes,
-		uploadChars,
-		conn.DownloadMTUBytes,
-		conn.MTUResolveTime,
-		true,
-	)
-	c.markResolverValid(conn.Key)
-}
-
-func (c *Client) storeInactiveMTUConnection(conn Connection) {
-	if c == nil || c.balancer == nil || conn.Key == "" {
-		return
-	}
-	uploadChars := conn.UploadMTUChars
-	if uploadChars <= 0 && conn.UploadMTUBytes > 0 {
-		uploadChars = c.encodedCharsForPayload(conn.UploadMTUBytes)
-	}
-	_ = c.balancer.ApplyMTUProbeResult(
-		conn.Key,
-		conn.UploadMTUBytes,
-		uploadChars,
-		conn.DownloadMTUBytes,
-		conn.MTUResolveTime,
-		false,
-	)
-	if conn.UploadMTUBytes > 0 && conn.DownloadMTUBytes > 0 {
-		c.markResolverValid(conn.Key)
-	}
 }
 
 func (c *Client) runResolverHealthLoop(ctx context.Context) {
@@ -853,6 +479,12 @@ func (c *Client) runResolverHealthLoop(ctx context.Context) {
 			c.now(),
 			c.tunnelPacketTimeout,
 		)
+
+		// WhiteDNS: pool optimization (active-set cap/standby swaps) is part
+		// of the FastStart lifecycle; off by default to preserve local logic.
+		if c.whiteDNSFastStartEnabled() && c.balancer != nil {
+			c.balancer.OptimizeActivePool()
+		}
 
 		if c.cfg.RecheckInactiveServersEnabled {
 			c.runResolverHealthBatch(ctx, recheckInterval, parallelism)
@@ -1051,7 +683,13 @@ func (c *Client) collectInactiveResolverHealthChecks(recheckInterval time.Durati
 	connections := make([]Connection, 0, parallelism)
 	now := c.now()
 	for len(connections) < parallelism {
-		conn, ok := c.balancer.NextInactiveConnectionForHealthCheck(now, recheckInterval)
+		var conn Connection
+		var ok bool
+		if c.pool != nil {
+			conn, ok = c.pool.AcquireNextInactiveForRecheck(now, recheckInterval)
+		} else if c.balancer != nil {
+			conn, ok = c.balancer.NextInactiveConnectionForHealthCheck(now, recheckInterval)
+		}
 		if !ok || conn.Key == "" || conn.IsValid {
 			break
 		}
@@ -1061,76 +699,145 @@ func (c *Client) collectInactiveResolverHealthChecks(recheckInterval time.Durati
 }
 
 func (c *Client) recheckInactiveResolver(ctx context.Context, conn Connection) {
-	if c == nil || c.balancer == nil || conn.Key == "" {
+	if c == nil || (c.pool == nil && c.balancer == nil) || conn.Key == "" {
 		return
 	}
 
-	transport, err := newUDPQueryTransport(conn.ResolverLabel)
+	pool := c.pool
+	if pool == nil {
+		pool = c.balancer.pool
+	}
+	leased, ok := pool.prepareRecheck(conn)
+	if !ok {
+		return
+	}
+	conn = leased
+	completeRecheck := pool.CompleteRecheck
+	completed := false
+	defer func() {
+		if !completed {
+			if ctx != nil && ctx.Err() != nil {
+				pool.ReleaseRecheck(conn)
+			} else {
+				// An interrupted or failed recheck must not remain eligible for
+				// promotion or leave the candidate in StateRechecking.
+				completeRecheck(ResolverRecheckResult{Connection: conn})
+			}
+		}
+	}()
+
+	transport, err := c.newUDPQueryTransport(ctx, conn.ResolverLabel)
 	if err != nil {
 		return
 	}
 	defer transport.conn.Close()
+	stopCancellation := context.AfterFunc(ctx, func() {
+		_ = transport.conn.Close()
+	})
+	defer stopCancellation()
 
-	if !c.recheckResolverUploadMTU(ctx, conn, transport) {
+	ok, resolveTime := c.recheckResolverUploadMTU(ctx, conn, transport)
+	if !ok {
 		return
 	}
 	if !c.recheckResolverDownloadMTU(ctx, conn, transport) {
 		return
 	}
 
-	mtuState := c.mtuStateSnapshot()
-	conn.UploadMTUBytes = mtuState.UploadMTU
-	conn.UploadMTUChars = c.encodedCharsForPayload(mtuState.UploadMTU)
-	conn.DownloadMTUBytes = mtuState.DownloadMTU
+	uploadMTU, downloadMTU := c.syncedMTUs()
+	conn.UploadMTUBytes = uploadMTU
+	conn.UploadMTUChars = c.encodedCharsForPayload(uploadMTU)
+	conn.DownloadMTUBytes = downloadMTU
+	conn.MTUResolveTime = resolveTime
 
-	if !c.balancer.SetConnectionMTU(
-		conn.Key,
-		conn.UploadMTUBytes,
-		conn.UploadMTUChars,
-		conn.DownloadMTUBytes,
-	) {
+	var burstPtr *BurstProbeResult
+	if c.whiteDNSFastStartEnabled() && c.cfg.RecheckBurstTestEnabled {
+		probeTimeout := c.resolverHealthProbeTimeout()
+		burstCount := c.cfg.RecheckBurstPacketCount
+		if burstCount < 2 {
+			burstCount = 4
+		}
+		probeTimeout += c.bgLimiter.burstWaitAllowance(burstCount, c.resolverHealthParallelism())
+		burstResult := c.sendPipelinedMicroBurst(
+			ctx,
+			conn,
+			transport,
+			burstCount,
+			downloadMTU,
+			uploadMTU,
+			probeTimeout,
+			c.bgLimiter,
+		)
+		if burstResult.Incomplete {
+			pool.ReleaseRecheck(conn)
+			completed = true
+			return
+		}
+		burstPtr = &burstResult
+	}
+
+	if ctx.Err() != nil {
+		return
+	}
+	actualConn, ok := completeRecheck(ResolverRecheckResult{
+		Connection: conn, MTUVerified: true, Burst: burstPtr,
+	})
+	completed = true
+	if !ok || (burstPtr != nil && !burstPtr.Qualified) {
 		return
 	}
 
-	if !c.balancer.SetConnectionValidityWithLog(conn.Key, true, true) {
-		return
+	activeCount := c.balancer.ActiveCount()
+	totalCount := c.balancer.TotalCount()
+	if actualConn.IsValid {
+		c.markResolverValid(actualConn.Key)
+		c.logResolverReactivated(actualConn, resolveTime, activeCount, totalCount)
+		c.appendMTUReactiveAddedServerLine(&actualConn)
 	}
-
-	c.balancer.SeedConservativeStats(conn.Key)
-	c.markResolverValid(conn.Key)
-
-	conn.IsValid = true
-
-	c.appendMTUReactiveAddedServerLine(&conn)
 }
 
-func (c *Client) recheckResolverUploadMTU(ctx context.Context, conn Connection, transport *udpQueryTransport) bool {
+// syncedMTUs returns the synced upload and download MTUs. The resolver health
+// loop reads them while a session init applies the server's client policy,
+// which lowers them under initStateMu.
+func (c *Client) syncedMTUs() (upload int, download int) {
+	// WhiteDNS: MTU state is guarded by mtuStateMu (whitedns_mtu_state.go).
+	state := c.mtuStateSnapshot()
+	return state.UploadMTU, state.DownloadMTU
+}
+
+func (c *Client) recheckResolverUploadMTU(ctx context.Context, conn Connection, transport *udpQueryTransport) (bool, time.Duration) {
 	timeout := c.resolverHealthProbeTimeout()
 	for attempt := 0; attempt < c.mtuTestRetries; attempt++ {
-		if ctx.Err() != nil {
-			return false
+		if ctx != nil && ctx.Err() != nil {
+			return false, 0
 		}
-		mtuState := c.mtuStateSnapshot()
-		passed, _, err := c.sendUploadMTUProbe(ctx, conn, transport, mtuState.UploadMTU, timeout, mtuProbeOptions{
+		if err := c.acquireBackgroundQuery(ctx); err != nil {
+			return false, 0
+		}
+		uploadMTU, _ := c.syncedMTUs()
+		passed, rtt, err := c.sendUploadMTUProbe(ctx, conn, transport, uploadMTU, timeout, mtuProbeOptions{
 			Quiet:   true,
 			IsRetry: attempt > 0,
 		})
 		if err == nil && passed {
-			return true
+			return true, rtt
 		}
 	}
-	return false
+	return false, 0
 }
 
 func (c *Client) recheckResolverDownloadMTU(ctx context.Context, conn Connection, transport *udpQueryTransport) bool {
 	timeout := c.resolverHealthProbeTimeout()
 	for attempt := 0; attempt < c.mtuTestRetries; attempt++ {
-		if ctx.Err() != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return false
+		}
+		if err := c.acquireBackgroundQuery(ctx); err != nil {
 			return false
 		}
 
-		mtuState := c.mtuStateSnapshot()
-		passed, _, err := c.sendDownloadMTUProbe(ctx, conn, transport, mtuState.DownloadMTU, mtuState.UploadMTU, timeout, mtuProbeOptions{
+		uploadMTU, downloadMTU := c.syncedMTUs()
+		passed, _, err := c.sendDownloadMTUProbe(ctx, conn, transport, downloadMTU, uploadMTU, timeout, mtuProbeOptions{
 			Quiet:   true,
 			IsRetry: attempt > 0,
 		})
@@ -1143,10 +850,10 @@ func (c *Client) recheckResolverDownloadMTU(ctx context.Context, conn Connection
 }
 
 func (c *Client) resolverHealthProbeTimeout() time.Duration {
-	timeout := c.mtuTestTimeout
-	if timeout <= 0 {
-		timeout = 4 * time.Second
+	if c != nil && c.mtuTestTimeout > 0 {
+		return c.mtuTestTimeout
 	}
+	timeout := 4 * time.Second
 	if c == nil || c.balancer == nil {
 		return timeout
 	}
@@ -1191,7 +898,7 @@ func (c *Client) confirmResolverDown(conn *Connection, window time.Duration) boo
 		return true
 	}
 
-	transport, err := newUDPQueryTransport(conn.ResolverLabel)
+	transport, err := c.newUDPQueryTransport(context.Background(), conn.ResolverLabel)
 	if err != nil {
 		return true
 	}
@@ -1210,7 +917,7 @@ func (c *Client) confirmResolverDown(conn *Connection, window time.Duration) boo
 		timeout = time.Second
 	}
 
-	mtuSize := c.mtuStateSnapshot().UploadMTU
+	mtuSize, _ := c.syncedMTUs()
 	if mtuSize < 32 {
 		mtuSize = 32
 	}
@@ -1237,250 +944,26 @@ func (c *Client) confirmResolverDown(conn *Connection, window time.Duration) boo
 	return true
 }
 
-func (c *Client) runConnectionMTUTestDetached(ctx context.Context, conn Connection, serverID int, total int, maxUploadPayload int, counters *mtuScanCounters) (resultConn Connection) {
-	resultConn = conn
-	if conn.Key == "" {
-		return resultConn
-	}
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			resultConn.IsValid = false
-			c.markResolverRejected(conn.Key)
-			if c.log != nil {
-				c.log.Errorf(
-					"💥 <red>MTU Probe Worker Panic: <cyan>%v</cyan> (Resolver: <cyan>%s</cyan>)</red>",
-					recovered,
-					conn.ResolverLabel,
-				)
-			}
-
-			if counters != nil {
-				completed := counters.completed.Add(1)
-				rejectedNow := counters.rejectUpload.Add(1) + counters.rejectDownload.Load()
-				if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-					c.log.Warnf(
-						"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>PANIC</yellow> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-						completed,
-						total,
-						conn.Domain,
-						conn.ResolverLabel,
-						counters.valid.Load(),
-						rejectedNow,
-					)
-				}
-				c.logMTUProgress(counters, total)
-			}
-		}
-	}()
-
-	if c.log != nil && c.log.Enabled(logger.LevelDebug) {
-		c.log.Debugf(
-			"<green>Testing Resolver: <cyan>%s</cyan> for Domain: <cyan>%s</cyan> (<cyan>%d / %d</cyan>)</green>",
-			conn.ResolverLabel,
-			conn.Domain,
-			serverID,
-			total,
-		)
-	}
-
-	result, reason := c.runMTUProbe(ctx, conn, maxUploadPayload)
-	if counters == nil {
-		return resultConn
-	}
-
-	decision := buildMTUDecision(result, reason)
-	resultConn.UploadMTUBytes = decision.uploadBytes
-	resultConn.UploadMTUChars = decision.uploadChars
-	resultConn.DownloadMTUBytes = decision.downloadBytes
-	resultConn.MTUResolveTime = decision.resolveTime
-	resultConn.IsValid = decision.active
-
-	switch reason {
-	case mtuRejectUpload:
-		c.markResolverRejected(conn.Key)
-		completed := counters.completed.Add(1)
-		rejectedNow := counters.rejectUpload.Add(1) + counters.rejectDownload.Load()
-		if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-			c.log.Warnf(
-				"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>UPLOAD_MTU</yellow> | value=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-				completed,
-				total,
-				conn.Domain,
-				conn.ResolverLabel,
-				decision.rejectValue,
-				counters.valid.Load(),
-				rejectedNow,
-			)
-		}
-		c.logMTUProgress(counters, total)
-		return resultConn
-	case mtuRejectDownload:
-		c.markResolverRejected(conn.Key)
-		completed := counters.completed.Add(1)
-		rejectedNow := counters.rejectUpload.Load() + counters.rejectDownload.Add(1)
-		if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-			c.log.Warnf(
-				"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>DOWNLOAD_MTU</yellow> | value=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-				completed,
-				total,
-				conn.Domain,
-				conn.ResolverLabel,
-				decision.rejectValue,
-				counters.valid.Load(),
-				rejectedNow,
-			)
-		}
-		c.logMTUProgress(counters, total)
-		return resultConn
-	}
-
-	completed := counters.completed.Add(1)
-	validNow := counters.valid.Add(1)
-	rejectedNow := counters.rejectUpload.Load() + counters.rejectDownload.Load()
-	if c.log != nil && c.log.Enabled(logger.LevelInfo) {
-		c.log.Infof(
-			"<green>✅ Accepted (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | upload=<cyan>%d</cyan> | download=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></green>",
-			completed,
-			total,
-			conn.Domain,
-			conn.ResolverLabel,
-			decision.uploadBytes,
-			decision.downloadBytes,
-			validNow,
-			rejectedNow,
-		)
-	}
-	c.recordScannerReportValid(resultConn)
-	c.appendMTUSuccessLine(&resultConn)
-	c.markResolverValid(resultConn.Key)
-	c.logMTUProgress(counters, total)
-	return resultConn
-}
-
-func (c *Client) runConnectionMTUTest(ctx context.Context, conn Connection, serverID int, total int, maxUploadPayload int, counters *mtuScanCounters) {
-	if conn.Key == "" {
-		return
-	}
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			c.applyMTUDecision(conn.Key, mtuDecision{})
-			c.markResolverRejected(conn.Key)
-			if c.log != nil {
-				c.log.Errorf(
-					"💥 <red>MTU Probe Worker Panic: <cyan>%v</cyan> (Resolver: <cyan>%s</cyan>)</red>",
-					recovered,
-					conn.ResolverLabel,
-				)
-			}
-
-			if counters != nil {
-				completed := counters.completed.Add(1)
-				rejectedNow := counters.rejectUpload.Add(1) + counters.rejectDownload.Load()
-				if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-					c.log.Warnf(
-						"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>PANIC</yellow> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-						completed,
-						total,
-						conn.Domain,
-						conn.ResolverLabel,
-						counters.valid.Load(),
-						rejectedNow,
-					)
-				}
-				c.logMTUProgress(counters, total)
-			}
-		}
-	}()
-
-	if c.log != nil && c.log.Enabled(logger.LevelDebug) {
-		c.log.Debugf(
-			"<green>Testing Resolver: <cyan>%s</cyan> for Domain: <cyan>%s</cyan> (<cyan>%d / %d</cyan>)</green>",
-			conn.ResolverLabel,
-			conn.Domain,
-			serverID,
-			total,
-		)
-	}
-
-	result, reason := c.runMTUProbe(ctx, conn, maxUploadPayload)
-	if counters == nil {
-		return
-	}
-
-	decision := buildMTUDecision(result, reason)
-	c.applyMTUDecision(conn.Key, decision)
-
-	switch reason {
-	case mtuRejectUpload:
-		c.markResolverRejected(conn.Key)
-		completed := counters.completed.Add(1)
-		rejectedNow := counters.rejectUpload.Add(1) + counters.rejectDownload.Load()
-		if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-			c.log.Warnf(
-				"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>UPLOAD_MTU</yellow> | value=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-				completed,
-				total,
-				conn.Domain,
-				conn.ResolverLabel,
-				decision.rejectValue,
-				counters.valid.Load(),
-				rejectedNow,
-			)
-		}
-		c.logMTUProgress(counters, total)
-		return
-	case mtuRejectDownload:
-		c.markResolverRejected(conn.Key)
-		completed := counters.completed.Add(1)
-		rejectedNow := counters.rejectUpload.Load() + counters.rejectDownload.Add(1)
-		if c.log != nil && c.log.Enabled(logger.LevelWarn) {
-			c.log.Warnf(
-				"<red>❌ Rejected (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | reason=<yellow>DOWNLOAD_MTU</yellow> | value=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></red>",
-				completed,
-				total,
-				conn.Domain,
-				conn.ResolverLabel,
-				decision.rejectValue,
-				counters.valid.Load(),
-				rejectedNow,
-			)
-		}
-		c.logMTUProgress(counters, total)
-		return
-	}
-
-	completed := counters.completed.Add(1)
-	validNow := counters.valid.Add(1)
-	rejectedNow := counters.rejectUpload.Load() + counters.rejectDownload.Load()
-	if c.log != nil && c.log.Enabled(logger.LevelInfo) {
-		c.log.Infof(
-			"<green>✅ Accepted (%d/%d): <cyan>%s</cyan> via <cyan>%s</cyan> | upload=<cyan>%d</cyan> | download=<cyan>%d</cyan> | totals: valid=<green>%d</green>, rejected=<red>%d</red></green>",
-			completed,
-			total,
-			conn.Domain,
-			conn.ResolverLabel,
-			decision.uploadBytes,
-			decision.downloadBytes,
-			validNow,
-			rejectedNow,
-		)
-	}
-	if acceptedConn, ok := c.balancer.GetConnectionByKey(conn.Key); ok {
-		c.recordScannerReportValid(acceptedConn)
-		c.appendMTUSuccessLine(&acceptedConn)
-	}
-	c.markResolverValid(conn.Key)
-	c.logMTUProgress(counters, total)
-}
-
 func (c *Client) probeConnectionMTU(ctx context.Context, conn Connection, maxUploadPayload int) (mtuConnectionProbeResult, mtuRejectReason) {
 	var result mtuConnectionProbeResult
 
-	probeTransport, err := newUDPQueryTransport(conn.ResolverLabel)
+	probeTransport, err := c.newUDPQueryTransport(ctx, conn.ResolverLabel)
 	if err != nil {
 		return result, mtuRejectUpload
 	}
 	defer probeTransport.conn.Close()
+
+	if ctx != nil {
+		if ctx.Err() != nil {
+			return result, mtuRejectUpload
+		}
+		stop := context.AfterFunc(ctx, func() {
+			if probeTransport.conn != nil {
+				_ = probeTransport.conn.Close()
+			}
+		})
+		defer stop()
+	}
 
 	upOK, upBytes, upChars, upRTT, err := c.testUploadMTU(ctx, conn, probeTransport, maxUploadPayload)
 	if err != nil || !upOK {
@@ -1501,51 +984,6 @@ func (c *Client) probeConnectionMTU(ctx context.Context, conn Connection, maxUpl
 	result.DownloadBytes = downBytes
 	result.ResolveTime = averageMTUProbeRTT(upRTT, downRTT)
 	return result, mtuRejectNone
-}
-
-func (c *Client) runMTUProbe(ctx context.Context, conn Connection, maxUploadPayload int) (mtuConnectionProbeResult, mtuRejectReason) {
-	if c != nil && c.mtuProbeFunc != nil {
-		return c.mtuProbeFunc(ctx, conn, maxUploadPayload)
-	}
-	return c.probeConnectionMTU(ctx, conn, maxUploadPayload)
-}
-
-func buildMTUDecision(result mtuConnectionProbeResult, reason mtuRejectReason) mtuDecision {
-	decision := mtuDecision{
-		active:        reason == mtuRejectNone,
-		reason:        reason,
-		uploadBytes:   result.UploadBytes,
-		uploadChars:   result.UploadChars,
-		downloadBytes: result.DownloadBytes,
-		resolveTime:   result.ResolveTime,
-	}
-	switch reason {
-	case mtuRejectUpload:
-		decision.uploadBytes = 0
-		decision.uploadChars = 0
-		decision.downloadBytes = 0
-		decision.resolveTime = 0
-		decision.rejectValue = result.UploadBytes
-	case mtuRejectDownload:
-		decision.downloadBytes = 0
-		decision.resolveTime = 0
-		decision.rejectValue = result.DownloadBytes
-	}
-	return decision
-}
-
-func (c *Client) applyMTUDecision(key string, decision mtuDecision) {
-	if c == nil || c.balancer == nil || key == "" {
-		return
-	}
-	_ = c.balancer.ApplyMTUProbeResult(
-		key,
-		decision.uploadBytes,
-		decision.uploadChars,
-		decision.downloadBytes,
-		decision.resolveTime,
-		decision.active,
-	)
 }
 
 func (c *Client) precomputeUploadCaps() map[string]int {

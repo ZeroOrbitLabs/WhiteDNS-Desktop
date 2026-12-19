@@ -96,6 +96,7 @@ func (a *App) activeProxyConfig() (runtimeProxyConfig, error) {
 	for _, profile := range a.state.ConnectionProfiles {
 		if profile.ID == runtime.ActiveConnectionID && model.NormalizeImportType(profile.ImportType) == model.ImportTypeCottenDNS {
 			settings = cottendns.ApplyRuntimeSettings(settings)
+			break
 		}
 	}
 	v2rayActive := activeRuntimeIsV2Ray(a.state, runtime.ActiveConnectionID)

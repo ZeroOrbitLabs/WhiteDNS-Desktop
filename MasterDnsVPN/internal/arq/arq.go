@@ -415,24 +415,6 @@ func NewARQ(streamID uint16, sessionID uint8, enqueuer PacketEnqueuer, localConn
 	return a
 }
 
-func (a *ARQ) SetMTU(mtu int) {
-	if a == nil || mtu <= 0 {
-		return
-	}
-	a.mu.Lock()
-	a.mtu = mtu
-	a.mu.Unlock()
-}
-
-func (a *ARQ) MTU() int {
-	if a == nil {
-		return 0
-	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.mtu
-}
-
 // Start launches the core background loops for IO multiplexing and retransmission
 func (a *ARQ) Start() {
 	a.wg.Add(1)

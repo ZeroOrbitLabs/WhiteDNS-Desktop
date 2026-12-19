@@ -22,7 +22,6 @@ import (
 
 const (
 	defaultMTUServersFileFormat = "{IP} - UP: {UP_MTU} DOWN: {DOWN-MTU}"
-	mtuProgressInterval         = 250 * time.Millisecond
 )
 
 type mtuLogFields struct {
@@ -52,56 +51,6 @@ func (c *Client) logMTUProbe(isRetry bool, background bool, format string, args 
 	c.log.Debugf(format, args...)
 }
 
-func (c *Client) logConnectionProgress(phase string, percent int, keyValues ...any) {
-	if c == nil || c.log == nil || phase == "" {
-		return
-	}
-	if percent < 0 {
-		percent = 0
-	}
-	if percent > 100 {
-		percent = 100
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "WD_PROGRESS phase=%s percent=%d", phase, percent)
-	for idx := 0; idx+1 < len(keyValues); idx += 2 {
-		key, ok := keyValues[idx].(string)
-		if !ok || key == "" {
-			continue
-		}
-		fmt.Fprintf(&b, " %s=%v", key, keyValues[idx+1])
-	}
-	c.log.Machinef("%s", b.String())
-}
-
-func (c *Client) logMTUProgress(counters *mtuScanCounters, total int) {
-	if counters == nil || total < 0 {
-		return
-	}
-	completed := int(counters.completed.Load())
-	valid := int(counters.valid.Load())
-	rejected := int(counters.rejectUpload.Load() + counters.rejectDownload.Load())
-	percent := 10
-	if total > 0 {
-		percent += (70 * completed) / total
-	}
-	if !c.shouldLogMTUProgress(completed, total, percent) {
-		return
-	}
-	c.logConnectionProgress(
-		"mtu",
-		percent,
-		"completed",
-		completed,
-		"total",
-		total,
-		"valid",
-		valid,
-		"rejected",
-		rejected,
-	)
-}
-
 func (c *Client) logMTUStart(workerCount int) {
 	c.resetMTUProgressThrottle()
 	if !c.mtuInfoEnabled() {
@@ -112,38 +61,6 @@ func (c *Client) logMTUStart(workerCount int) {
 		"<yellow>Testing MTU sizes for all resolver-domain pairs (parallel=%d)...</yellow>",
 		workerCount,
 	)
-}
-
-func (c *Client) resetMTUProgressThrottle() {
-	if c == nil {
-		return
-	}
-	c.mtuProgressLogMu.Lock()
-	c.lastMTUProgressPercent = -1
-	c.lastMTUProgressAt = time.Time{}
-	c.mtuProgressLogMu.Unlock()
-}
-
-func (c *Client) shouldLogMTUProgress(completed, total, percent int) bool {
-	if c == nil {
-		return true
-	}
-	if completed == 0 || (total > 0 && completed >= total) {
-		c.mtuProgressLogMu.Lock()
-		c.lastMTUProgressPercent = percent
-		c.lastMTUProgressAt = c.now()
-		c.mtuProgressLogMu.Unlock()
-		return true
-	}
-	now := c.now()
-	c.mtuProgressLogMu.Lock()
-	defer c.mtuProgressLogMu.Unlock()
-	if c.lastMTUProgressPercent != percent || c.lastMTUProgressAt.IsZero() || now.Sub(c.lastMTUProgressAt) >= mtuProgressInterval {
-		c.lastMTUProgressPercent = percent
-		c.lastMTUProgressAt = now
-		return true
-	}
-	return false
 }
 
 func (c *Client) logMTUCompletion(validConns []Connection) {
@@ -476,4 +393,107 @@ func (c *Client) appendMTUReactiveAddedServerLine(conn *Connection) {
 		return
 	}
 	c.appendMTULogLine(c.mtuReactiveAddedServerLogFormat, conn, "")
+}
+
+func (c *Client) logMicroBurstCompletion(results []QualifiedResolver, activeCount int) {
+	if !c.mtuInfoEnabled() || len(results) == 0 {
+		return
+	}
+
+	c.log.Infof("%s", strings.Repeat("=", 80))
+	c.log.Infof("<green>⚡ Micro-Burst Throughput Qualification Results:</green>")
+	c.log.Infof("%s", strings.Repeat("=", 80))
+	c.log.Infof(
+		"%-4s %-20s %-12s %-10s %-12s %-10s %-16s",
+		"Rank",
+		"Resolver",
+		"Burst Speed",
+		"Loss %",
+		"Avg RTT",
+		"Score",
+		"Status",
+	)
+	c.log.Infof("%s", strings.Repeat("-", 80))
+
+	for i, r := range results {
+		status := "<yellow>STANDBY</yellow>"
+		if i < activeCount {
+			tier, _ := ResolverQualityTier(r.Score)
+			status = fmt.Sprintf("<green>ACTIVE (%s)</green>", tier)
+		} else if !r.BurstResult.Qualified {
+			status = "<red>REJECTED</red>"
+		}
+
+		speedStr := fmt.Sprintf("%.1f KB/s", r.BurstResult.BurstThroughputKBps)
+		lossStr := fmt.Sprintf("%.1f%%", r.BurstResult.LossRatio*100)
+		rttStr := formatResolverRTT(r.BurstResult.AverageRTT)
+		scoreStr := fmt.Sprintf("%.1f", r.Score)
+
+		c.log.Infof(
+			"%-4d <cyan>%-20s</cyan> <green>%-12s</green> <yellow>%-10s</yellow> <yellow>%-12s</yellow> <magenta>%-10s</magenta> %s",
+			r.Rank,
+			r.Connection.ResolverLabel,
+			speedStr,
+			lossStr,
+			rttStr,
+			scoreStr,
+			status,
+		)
+	}
+
+	c.log.Infof("%s", strings.Repeat("=", 80))
+	c.log.Infof(
+		"<blue>Active high-speed resolvers selected: <cyan>%d</cyan> of <cyan>%d</cyan> tested</blue>",
+		activeCount,
+		len(results),
+	)
+	c.log.Infof("%s", strings.Repeat("=", 80))
+}
+
+func (c *Client) logResolverReactivated(
+	conn Connection,
+	resolveTime time.Duration,
+	activeCount int,
+	totalCount int,
+) {
+	if c == nil || c.log == nil {
+		return
+	}
+
+	resolveStr := "n/a"
+	if resolveTime > 0 {
+		resolveStr = formatResolverRTT(resolveTime)
+	}
+
+	rttStr := "n/a"
+	speedStr := "n/a"
+	lossStr := "n/a"
+	scoreStr := "n/a"
+
+	pool := c.pool
+	if pool == nil && c.balancer != nil {
+		pool = c.balancer.pool
+	}
+	if evaluation, ok := pool.CandidateEvaluation(conn.Key); ok {
+		lossStr = fmt.Sprintf("%.1f%%", evaluation.LossRatio*100)
+		if evaluation.RTT > 0 {
+			rttStr = formatResolverRTT(evaluation.RTT)
+			speedStr, scoreStr, _ = formatResolverEvaluation(evaluation)
+		}
+	}
+
+	c.log.Infof(
+		"<green>\U0001F504 DNS Resolver Reactivated:</green> <cyan>%s</cyan> (<blue>%s</blue>) | MTU: UP <green>%dB</green> / DOWN <green>%dB</green> | Resolve: <yellow>%s</yellow> | RTT: <yellow>%s</yellow> | Speed: <green>%s</green> | Loss: <yellow>%s</yellow> | Score: <magenta>%s</magenta> | Active Pool: <cyan>%d</cyan>/<cyan>%d</cyan>",
+		conn.ResolverLabel,
+		conn.Domain,
+		conn.UploadMTUBytes,
+		conn.DownloadMTUBytes,
+		resolveStr,
+		rttStr,
+		speedStr,
+		lossStr,
+		scoreStr,
+		activeCount,
+		totalCount,
+	)
 }

@@ -50,8 +50,10 @@ type ClientConfig struct {
 	StreamResolverFailoverResendThreshold int               `toml:"STREAM_RESOLVER_FAILOVER_RESEND_THRESHOLD"`
 	StreamResolverFailoverCooldownSec     float64           `toml:"STREAM_RESOLVER_FAILOVER_COOLDOWN"`
 	RecheckInactiveServersEnabled         bool              `toml:"RECHECK_INACTIVE_SERVERS_ENABLED"`
+	AutoSaveRankedResolvers               bool              `toml:"AUTO_SAVE_RANKED_RESOLVERS"`
 	AutoDisableTimeoutServers             bool              `toml:"AUTO_DISABLE_TIMEOUT_SERVERS"`
 	AutoDisableTimeoutWindowSeconds       float64           `toml:"AUTO_DISABLE_TIMEOUT_WINDOW_SECONDS"`
+	FDControlUnixSocket                   string            `toml:"FD_CONTROL_UNIX_SOCKET"`
 	BaseEncodeData                        bool              `toml:"BASE_ENCODE_DATA"`
 	UploadCompressionType                 int               `toml:"UPLOAD_COMPRESSION_TYPE"`
 	DownloadCompressionType               int               `toml:"DOWNLOAD_COMPRESSION_TYPE"`
@@ -72,6 +74,16 @@ type ClientConfig struct {
 	MTUStartupLossVerifyCandidates        int               `toml:"MTU_STARTUP_LOSS_VERIFY_CANDIDATES"`
 	MTURecheckEnabled                     bool              `toml:"MTU_RECHECK_ENABLED"`
 	MTURecheckIntervalMinutes             int               `toml:"MTU_RECHECK_INTERVAL_MINUTES"`
+	MicroBurstTestEnabled                 bool              `toml:"MICRO_BURST_TEST_ENABLED"`
+	MicroBurstPacketCount                 int               `toml:"MICRO_BURST_PACKET_COUNT"`
+	MicroBurstParallelism                 int               `toml:"MICRO_BURST_PARALLELISM"`
+	MaxActiveResolvers                    int               `toml:"MAX_ACTIVE_RESOLVERS"`
+	MinBurstThroughputKBps                float64           `toml:"MIN_BURST_THROUGHPUT_KBPS"`
+	MaxBurstLossRatio                     float64           `toml:"MAX_BURST_LOSS_RATIO"`
+	RecheckBurstTestEnabled               bool              `toml:"RECHECK_BURST_TEST_ENABLED"`
+	RecheckBurstPacketCount               int               `toml:"RECHECK_BURST_PACKET_COUNT"`
+	InteractiveStatsEnabled               bool              `toml:"INTERACTIVE_STATS_ENABLED"`
+	RuntimeStatsIntervalSeconds           float64           `toml:"RUNTIME_STATS_INTERVAL_SECONDS"`
 	RX_TX_Workers                         int               `toml:"RX_TX_WORKERS"`
 	LegacyTunnelReaderWorkers             int               `toml:"TUNNEL_READER_WORKERS"`
 	LegacyTunnelWriterWorkers             int               `toml:"TUNNEL_WRITER_WORKERS"`
@@ -136,6 +148,10 @@ type ClientConfigFlagBinder struct {
 	flagToField map[string]string
 }
 
+func DefaultClientConfig() ClientConfig {
+	return defaultClientConfig()
+}
+
 func defaultClientConfig() ClientConfig {
 	return ClientConfig{
 		ProtocolType:                          "SOCKS5",
@@ -159,8 +175,10 @@ func defaultClientConfig() ClientConfig {
 		StreamResolverFailoverResendThreshold: 2,
 		StreamResolverFailoverCooldownSec:     2.5,
 		RecheckInactiveServersEnabled:         true,
+		AutoSaveRankedResolvers:               false,
 		AutoDisableTimeoutServers:             true,
 		AutoDisableTimeoutWindowSeconds:       30.0,
+		FDControlUnixSocket:                   "",
 		BaseEncodeData:                        false,
 		UploadCompressionType:                 compression.TypeOff,
 		DownloadCompressionType:               compression.TypeOff,
@@ -181,6 +199,15 @@ func defaultClientConfig() ClientConfig {
 		MTUStartupLossVerifyCandidates:        3,
 		MTURecheckEnabled:                     false,
 		MTURecheckIntervalMinutes:             5,
+		MicroBurstTestEnabled:                 true,
+		MicroBurstPacketCount:                 6,
+		MicroBurstParallelism:                 8,
+		MaxActiveResolvers:                    15,
+		MinBurstThroughputKBps:                0.0,
+		MaxBurstLossRatio:                     0.20,
+		RecheckBurstTestEnabled:               true,
+		RecheckBurstPacketCount:               4,
+		RuntimeStatsIntervalSeconds:           60.0,
 		RX_TX_Workers:                         4,
 		TunnelProcessWorkers:                  0,
 		TunnelPacketTimeoutSec:                10.0,
@@ -348,6 +375,7 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = "INFO"
 	}
+	cfg.FDControlUnixSocket = strings.TrimSpace(cfg.FDControlUnixSocket)
 
 	switch cfg.ProtocolType {
 	case "", "SOCKS5":
@@ -400,7 +428,7 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 
 	cfg.CompressionMinSize = defaultIntBelow(cfg.CompressionMinSize, 100, compression.DefaultMinSize)
 
-	if cfg.ResolverBalancingStrategy < 0 || cfg.ResolverBalancingStrategy > 8 {
+	if cfg.ResolverBalancingStrategy < 0 || cfg.ResolverBalancingStrategy > 9 {
 		return cfg, fmt.Errorf("invalid RESOLVER_BALANCING_STRATEGY: %d", cfg.ResolverBalancingStrategy)
 	}
 
@@ -456,6 +484,17 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	}
 	cfg.MTUStartupLossVerifySamples = clampInt(defaultIntBelow(cfg.MTUStartupLossVerifySamples, 1, 3), 1, 30)
 	cfg.MTUStartupLossVerifyCandidates = clampInt(defaultIntBelow(cfg.MTUStartupLossVerifyCandidates, 1, 3), 1, 16)
+	cfg.MicroBurstPacketCount = clampInt(defaultIntBelow(cfg.MicroBurstPacketCount, 2, 6), 2, 32)
+	cfg.MicroBurstParallelism = clampInt(defaultIntBelow(cfg.MicroBurstParallelism, 1, 8), 1, 128)
+	cfg.MaxActiveResolvers = clampInt(defaultIntBelow(cfg.MaxActiveResolvers, 0, 15), 0, 1024)
+	cfg.MaxBurstLossRatio = clampFloat(defaultFloatBelow(cfg.MaxBurstLossRatio, 0.0, 0.20), 0.0, 1.0)
+	cfg.MinBurstThroughputKBps = clampFloat(defaultFloatBelow(cfg.MinBurstThroughputKBps, 0.0, 0.0), 0.0, 100000.0)
+	cfg.RecheckBurstPacketCount = clampInt(defaultIntBelow(cfg.RecheckBurstPacketCount, 2, 4), 2, 32)
+	if cfg.RuntimeStatsIntervalSeconds < 0.0 {
+		cfg.RuntimeStatsIntervalSeconds = 0.0
+	} else if cfg.RuntimeStatsIntervalSeconds > 0.0 {
+		cfg.RuntimeStatsIntervalSeconds = clampFloat(cfg.RuntimeStatsIntervalSeconds, 1.0, 86400.0)
+	}
 	legacyRX_TX_Workers := max(cfg.LegacyTunnelReaderWorkers, cfg.LegacyTunnelWriterWorkers)
 	if !cfg.explicitRX_TX_Workers && legacyRX_TX_Workers > 0 {
 		cfg.RX_TX_Workers = legacyRX_TX_Workers
@@ -499,8 +538,8 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	}
 
 	cfg.EncryptionKey = strings.TrimSpace(cfg.EncryptionKey)
-	if cfg.EncryptionKey == "" {
-		return cfg, fmt.Errorf("ENCRYPTION_KEY is required in client config")
+	if cfg.DataEncryptionMethod != 0 && cfg.EncryptionKey == "" {
+		return cfg, fmt.Errorf("ENCRYPTION_KEY is required when DATA_ENCRYPTION_METHOD is not 0 (None)")
 	}
 
 	cfg.Domains = normalizeClientDomains(cfg.Domains)
@@ -646,13 +685,6 @@ func (c ClientConfig) SessionInitRetryMax() time.Duration {
 
 func (c ClientConfig) SessionInitBusyRetryInterval() time.Duration {
 	return time.Duration(c.SessionInitBusyRetryIntervalSeconds * float64(time.Second))
-}
-
-func (c ClientConfig) StatsReportInterval() time.Duration {
-	if c.StatsReportIntervalSeconds <= 0 {
-		return 0
-	}
-	return time.Duration(c.StatsReportIntervalSeconds * float64(time.Second))
 }
 
 func (c ClientConfig) EffectiveResolverUDPConnectionPoolSize() int {

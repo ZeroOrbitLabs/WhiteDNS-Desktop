@@ -8,6 +8,11 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.17
+
+- **MasterDnsVPN aligned with the production server** (commit `7198b45b86c7`); local WhiteDNS logic extracted to `whitedns_*.go`, upstream FastStart off by default (`WHITEDNS_MASTER_FAST_START`) preserving prior fix logic.
+- **Engine commits shown in the sidebar**, matching the server: CottenDNS `ac8e86ed83a5`, StormDNS `87348df5b11f`, MasterDnsVPN `7198b45b86c7`, Soar `v0.2.6`.
+
 ## What's new in desktop-v1.4.16
 
 - **Round-trip display fixed**: the tunnel latency probe now reads the effective CottenDNS auth settings (StormDNS/MasterDnsVPN display was already correct and is unchanged), instead of failing SOCKS auth negotiation and showing 100% loss while the tunnel worked. Display-only fix; connection and engine logic untouched.
