@@ -2,6 +2,12 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.16 — 2026-12-19
+
+- Fixed the round-trip chart showing 100% loss / Retrying and the Google ping failing with "no acceptable authentication methods" while the tunnel carried real traffic. Root cause: the internal probe read the selected profile's raw SOCKS auth fields, but the local mixed inbound is built from effective runtime settings (for CottenDNS, auth comes from the CottenDNS options), so the probe offered no-auth to a password inbound and SOCKS negotiation failed. The probe now derives effective CottenDNS settings; StormDNS/MasterDnsVPN probe behavior is unchanged. Display-only; no connection, engine, StormDNS or MasterDnsVPN logic changed.
+
+Contributors: Muse (implementation).
+
 ## desktop-v1.4.15 — 2026-12-19
 
 - Aligned the embedded CottenDNS core with the production server revision `v2026.11.04.181141-ac8e86e` (commit `ac8e86ed83a5006ab320468daaebe759d9574da6`), replacing the app-engine line `750670318c21ee90ae9fc50e67f44c620053f7ba`. Both lines share the same base fixes; the app line additionally carried newer CottenMax traffic-profile/FEC/large-pool changes that the server binary does not include, which is the suspected cause of 100% loss after connecting with large resolver pools. Local 1.4.14 diagnostics (live MTU resolver state, counts format) are retained. StormDNS source is aligned with the production server commit `87348df5b11f9e490262a713ca268734007af44f` (docs/install-script delta only, local patches rebased with zero conflicts, `vendor/stormdns.json` added). MasterDnsVPN is NOT aligned in this release: rebasing local patches onto server commit `7198b45b86c7` conflicts in balancer.go (15), mtu.go (11), config/client.go (4) and 4 more files because upstream FastStart/pool-lifecycle overlaps local fixes; `vendor/masterdns.json` records the exact state for a dedicated reviewed merge.

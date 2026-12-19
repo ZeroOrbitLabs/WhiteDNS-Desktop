@@ -198,3 +198,25 @@ func TestActiveProxyConfigUsesHTTPForMixedInboundWithAuth(t *testing.T) {
 		t.Fatalf("mixed inbound with auth must probe via HTTP, got %q", cfg.Protocol)
 	}
 }
+
+
+func TestActiveProxyConfigUsesEffectiveCottenAuth(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	options := map[string]any{"SOCKS5_AUTH": true, "SOCKS5_USER": "alice", "SOCKS5_PASS": "secret"}
+	app.state.SettingsProfiles[1].CottenDNSOptions = &options
+	app.state.ConnectionProfiles = append(app.state.ConnectionProfiles, model.ConnectionProfile{ID: "cotten-1", ImportType: model.ImportTypeCottenDNS})
+	app.state.Runtime = model.RuntimeStatus{
+		Status:             model.RuntimeConnected,
+		ActiveConnectionID: "cotten-1",
+		ListenIP:           "127.0.0.1",
+		ListenPort:         10886,
+		ProxyProtocol:      "mixed",
+	}
+	cfg, err := app.activeProxyConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Protocol != "http" || cfg.Auth == nil || cfg.Auth.User != "alice" || cfg.Auth.Password != "secret" {
+		t.Fatalf("probe must use effective CottenDNS auth via HTTP, got %#v", cfg)
+	}
+}

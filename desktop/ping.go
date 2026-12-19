@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/net/proxy"
 
+	"whitedns-desktop/internal/cottendns"
 	"whitedns-desktop/internal/model"
 )
 
@@ -86,6 +87,17 @@ func (a *App) activeProxyConfig() (runtimeProxyConfig, error) {
 	a.mu.Lock()
 	runtime := a.state.Runtime
 	settings := selectedSettingsProfile(a.state)
+	// The launch config builds the local inbound from effective runtime
+	// settings: for CottenDNS the SOCKS auth fields come from the CottenDNS
+	// options, not the selected profile's raw fields. Reading the raw
+	// profile here made the probe offer no-auth to a password inbound
+	// ("no acceptable authentication methods") and report 100% loss while
+	// real traffic worked.
+	for _, profile := range a.state.ConnectionProfiles {
+		if profile.ID == runtime.ActiveConnectionID && model.NormalizeImportType(profile.ImportType) == model.ImportTypeCottenDNS {
+			settings = cottendns.ApplyRuntimeSettings(settings)
+		}
+	}
 	v2rayActive := activeRuntimeIsV2Ray(a.state, runtime.ActiveConnectionID)
 	a.mu.Unlock()
 
