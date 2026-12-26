@@ -2961,6 +2961,7 @@ function ConnectionsPage({
   const [importOpen, setImportOpen] = useState(false);
   const [subscriptionBusy, setSubscriptionBusy] = useState(false);
   const [allowHTTP, setAllowHTTP] = useState(false);
+  const [allowPrivateSubscription, setAllowPrivateSubscription] = useState(false);
   const [importText, setImportText] = useState("");
   const [importType, setImportType] = useState<ImportType | "auto">("auto");
   const [exportText, setExportText] = useState("");
@@ -3067,7 +3068,7 @@ function ConnectionsPage({
       domain: "",
       domains: [],
       encryptionKey: "",
-      encryptionMethod: 1,
+      encryptionMethod: 5,
       resolverProfileId: state.selectedResolverProfileId,
     });
     setEditorOpen(true);
@@ -3101,8 +3102,8 @@ function ConnectionsPage({
       if (isSubscription) {
         setSubscriptionBusy(true);
         try {
-          onState(await backend.importSubscription(importText.trim(), allowHTTP));
-          setImportText("");setImportOpen(false);setAllowHTTP(false);onSuccess("Subscription imported.");
+          onState(await backend.importSubscription(importText.trim(), allowHTTP, allowPrivateSubscription));
+          setImportText("");setImportOpen(false);setAllowHTTP(false);setAllowPrivateSubscription(false);onSuccess("Subscription imported.");
         } finally {setSubscriptionBusy(false);}
         return;
       }
@@ -3655,6 +3656,7 @@ function ConnectionsPage({
             className="h-[min(45svh,18rem)] min-h-0 resize-none overflow-auto font-mono text-xs"
           />
           {isHTTPSubscription && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={allowHTTP} onChange={(e) => setAllowHTTP(e.target.checked)} disabled={subscriptionBusy} />Allow unencrypted HTTP for this source. Its URL and keys can be exposed; HTTPS is recommended.</label>}
+          {isSubscription && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={allowPrivateSubscription} onChange={(e) => setAllowPrivateSubscription(e.target.checked)} disabled={subscriptionBusy} />Allow this subscription to resolve to a private/internal address (LAN or localhost). Leave off unless you run the subscription server yourself; private destinations are blocked otherwise.</label>}
           {isSubscription && isProfileLocked && <p className="text-sm text-destructive">Disconnect before importing subscriptions.</p>}
           {!isSubscription && <details className="space-y-3 text-sm">
             <summary className="cursor-pointer text-muted-foreground">Legacy link options</summary>
@@ -4163,7 +4165,9 @@ function SettingsPage({
   const [importText, setImportText] = useState("");
   const [importName, setImportName] = useState("Imported settings");
   const [importType, setImportType] = useState<ImportType>("masterdns");
-  const importDisabled = !importText.trim();
+  const [unsafeImportWarning, setUnsafeImportWarning] = useState("");
+  const [confirmUnsafeImport, setConfirmUnsafeImport] = useState(false);
+  const importDisabled = !importText.trim() || (Boolean(unsafeImportWarning) && !confirmUnsafeImport);
   const cottenDnsDraft = normalizeImportType(draft.importType) === "cottendns";
   const defaultSettingsDraft = draft.id === "settings-default";
   const visibleSettingsSections = normalizeImportType(draft.importType) === "soar"
@@ -4238,15 +4242,23 @@ function SettingsPage({
   async function importToml() {
     onError("");
     try {
-      const next = await backend.importSettingsProfileToml(importText, importName, importType);
+      const next = await backend.importSettingsProfileToml(importText, importName, importType, confirmUnsafeImport);
       onState(next);
       setImportText("");
       setImportName("Imported settings");
       setImportType("masterdns");
       setImportOpen(false);
+      setUnsafeImportWarning("");
+      setConfirmUnsafeImport(false);
       onSuccess("Imported settings profile.");
     } catch (err) {
-      onError(messageFromError(err));
+      const message = messageFromError(err);
+      if (message.includes("UNSAFE_IMPORT_CONFIRMATION_REQUIRED:")) {
+        setUnsafeImportWarning(message.replace("UNSAFE_IMPORT_CONFIRMATION_REQUIRED:", "").trim());
+        setConfirmUnsafeImport(false);
+      } else {
+        onError(message);
+      }
     }
   }
 
@@ -4497,6 +4509,19 @@ function SettingsPage({
               placeholder={"LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = 10887\nSOCKS5_AUTH = false"}
               className="h-[min(45svh,20rem)] min-h-0 resize-none overflow-auto font-mono text-xs"
             />
+            {unsafeImportWarning && (
+              <div className="space-y-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm" role="alert">
+                <p className="font-medium">Unsafe imported settings</p>
+                <p>{unsafeImportWarning}</p>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={confirmUnsafeImport} onChange={(e) => setConfirmUnsafeImport(e.target.checked)} />
+                  I understand the risk and want to import these settings anyway.
+                </label>
+                <Button type="button" variant="outline" size="sm" onClick={() => { setImportText(importText.replace(/LISTEN_IP\s*=\s*"[^"]*"/g, 'LISTEN_IP = "127.0.0.1"')); setUnsafeImportWarning(""); setConfirmUnsafeImport(false); }}>
+                  Use safe default 127.0.0.1 instead
+                </Button>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setImportOpen(false)}>
@@ -4653,6 +4678,7 @@ function BackupRestoreSection({
           </div>
           <h3 className="text-sm font-semibold">Export full backup</h3>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">Connections, resolvers, engine settings, selected profiles, and saved secrets.</p>
+          <p className="mt-2 text-sm font-medium text-amber-600">Warning: the backup is plaintext JSON containing your encryption keys and passwords. Anyone who reads the file can use your profiles. Store it encrypted and never share it.</p>
         </div>
         <Button type="button" className="w-full" disabled={exporting} onClick={onExportBackup}>
           <Upload />
@@ -4727,6 +4753,9 @@ function SettingsFields({
               ["ERROR", "ERROR"],
             ]}
           />}
+          {normalizeImportType(draft.importType) !== "cottendns" && normalizeImportType(draft.importType) !== "soar" && (
+            <ToggleField label="Write engine logs to file" checked={Boolean(draft.logToFile)} onChange={(logToFile) => onDraft({ ...draft, logToFile })} />
+          )}
           {normalizeImportType(draft.importType) !== "cottendns" && normalizeImportType(draft.importType) !== "soar" && (
             <ToggleField label="Base encode data" checked={draft.baseEncodeData} onChange={(baseEncodeData) => onDraft({ ...draft, baseEncodeData })} />
           )}

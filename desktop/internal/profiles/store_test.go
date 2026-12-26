@@ -576,3 +576,73 @@ func TestImportBackupReaderHandlesLargeBackup(t *testing.T) {
 		t.Fatal("expected clear error when backup exceeds cap")
 	}
 }
+
+func TestStoreLoadPreservesCorruptState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(path)
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.SelectedConnectionProfileID == "" {
+		t.Fatal("expected default state after corruption")
+	}
+	if store.LoadWarning() == "" {
+		t.Fatal("expected corrupt-state warning")
+	}
+	entries, _ := os.ReadDir(dir)
+	found := false
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "state.json.corrupt-") {
+			found = true
+			raw, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if string(raw) != "{not json" {
+				t.Fatalf("corrupt backup altered: %q", raw)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("corrupt state was not preserved")
+	}
+	// A later save must not destroy the preserved copy.
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ = os.ReadDir(dir)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "state.json.corrupt-") {
+			return
+		}
+	}
+	t.Fatal("corrupt backup lost after save")
+}
+
+func TestRemoveManagedResolverFileOnlyInsideManagedDir(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(filepath.Join(dir, "state.json"))
+	outside := filepath.Join(dir, "user-resolvers.txt")
+	if err := os.WriteFile(outside, []byte("1.1.1.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if store.RemoveManagedResolverFile(outside) {
+		t.Fatal("outside file deleted")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("user file missing after refused delete")
+	}
+	managedDir := filepath.Join(dir, "resolvers")
+	if err := os.MkdirAll(managedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(managedDir, "resolver-1.txt")
+	if err := os.WriteFile(managed, []byte("1.1.1.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !store.RemoveManagedResolverFile(managed) {
+		t.Fatal("managed file not deleted")
+	}
+}

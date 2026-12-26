@@ -38,8 +38,19 @@ type stormDNSProfileServer struct {
 	EncryptionMethodCamel *int     `json:"encryptionMethod,omitempty"`
 }
 
+const (
+	maxProfileImportTextBytes = 1 << 20
+	maxProfileImportCount     = 512
+)
+
 func ParseConnectionProfileImports(rawText, resolverProfileID string, importType string) ([]model.ConnectionProfile, error) {
+	if len(rawText) > maxProfileImportTextBytes {
+		return nil, fmt.Errorf("profile import text exceeds %d KiB", maxProfileImportTextBytes>>10)
+	}
 	matches := stormDNSProfileURLPattern.FindAllStringSubmatch(rawText, -1)
+	if len(matches) > maxProfileImportCount {
+		return nil, fmt.Errorf("profile import contains more than %d profiles", maxProfileImportCount)
+	}
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("no supported Soar, MasterDNS, StormDNS, or CottenDNS profiles found")
 	}
@@ -161,7 +172,7 @@ func parseStormDNSProfile(encoded, resolverProfileID, scheme, legacyType string)
 		return model.ConnectionProfile{}, fmt.Errorf("MasterDNS/StormDNS encryption key is required")
 	}
 
-	method := 1
+	method := 5
 	if payload.Profile.Server.EncryptionMethod != nil {
 		method = *payload.Profile.Server.EncryptionMethod
 	} else if payload.Profile.Server.EncryptionMethodCamel != nil {

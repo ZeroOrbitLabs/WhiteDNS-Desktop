@@ -328,6 +328,7 @@ func (g *linuxSystemProxyGuard) applyGNOME(ctx context.Context) error {
 	host := strconv.Quote(g.expectedHost)
 	port := strconv.Itoa(g.expectedPort)
 	commands := [][]string{
+		{"set", "org.gnome.system.proxy", "ignore-hosts", "['localhost', '127.0.0.0/8', '::1']"},
 		{"set", "org.gnome.system.proxy.http", "enabled", "true"},
 		{"set", "org.gnome.system.proxy.http", "host", host},
 		{"set", "org.gnome.system.proxy.http", "port", port},
@@ -357,6 +358,7 @@ func (g *linuxSystemProxyGuard) applyKDE(ctx context.Context) error {
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"},
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", httpProxy},
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", httpProxy},
+		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "NoProxyFor", "localhost,127.0.0.1,::1"},
 	}
 	if g.protocol != "http" {
 		commands = append(commands, []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "socksProxy", "socks://" + net.JoinHostPort(g.expectedHost, strconv.Itoa(g.expectedPort))})
@@ -474,6 +476,7 @@ func newMacOSSystemProxyGuardWithAuth(ctx context.Context, runner SystemProxyCom
 			"web":    {"-getwebproxy", service},
 			"secure": {"-getsecurewebproxy", service},
 			"socks":  {"-getsocksfirewallproxy", service},
+			"bypass": {"-getproxybypassdomains", service},
 		} {
 			output, _ := runner(ctx, "networksetup", args...)
 			values[service+"|"+key] = output
@@ -519,6 +522,9 @@ func (g *macOSSystemProxyGuard) Apply(ctx context.Context) error {
 				[]string{"-setsocksfirewallproxystate", service, "on"},
 			)
 		}
+		// Clear the user's bypass list for the session (snapshot restores
+		// it): bypassed hosts would otherwise go direct while Connected.
+		commands = append(commands, []string{"-setproxybypassdomains", service, "localhost", "127.0.0.1", "::1"})
 		for _, args := range commands {
 			if _, err := g.runner(ctx, "networksetup", args...); err != nil {
 				return err
@@ -549,10 +555,26 @@ func (g *macOSSystemProxyGuard) Snapshot() systemProxySnapshot {
 }
 
 func restoreMacOSSystemProxySnapshot(ctx context.Context, snapshot systemProxySnapshot, runner SystemProxyCommandRunner) error {
-	runner = defaultSystemProxyRunner(runner)
+	if runner == nil {
+		runner = newMacOSElevatingRunner(runSystemProxyCommand)
+	}
+	// The session sudoers rule/helper are removed once settings are back,
+	// even if a restore step fails partway.
+	defer removeMacOSSudoersRule(ctx, runSystemProxyCommand)
 	for key, output := range snapshot.Values {
 		service, proxyType, ok := strings.Cut(key, "|")
 		if !ok {
+			continue
+		}
+		if proxyType == "bypass" {
+			domains := parseMacOSBypassDomains(output)
+			args := append([]string{"-setproxybypassdomains", service}, domains...)
+			if len(domains) == 0 {
+				args = append(args, "Empty")
+			}
+			if _, err := runner(ctx, "networksetup", args...); err != nil {
+				return err
+			}
 			continue
 		}
 		setCommand, stateCommand := macOSProxySetCommands(proxyType)
@@ -824,4 +846,16 @@ func parseWindowsRegValue(output string, name string) (string, string, bool) {
 		return value, valueType, true
 	}
 	return "", "", false
+}
+
+func parseMacOSBypassDomains(output string) []string {
+	domains := []string{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.Contains(line, "aren't any bypass domains") || strings.Contains(line, "no bypass domains") {
+			continue
+		}
+		domains = append(domains, line)
+	}
+	return domains
 }

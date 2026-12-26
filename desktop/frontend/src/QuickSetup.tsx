@@ -12,7 +12,7 @@ import { backend } from "./wails";
 const modes = [
   { id: "proxy", title: "Proxy mode", icon: Monitor, detail: "Set the proxy inside your app." },
   { id: "vpn", title: "VPN mode", icon: Globe2, detail: "Set the system proxy automatically. Apps must support the system proxy." },
-  { id: "tun", title: "TUN mode", icon: Shield, detail: "Route device traffic. Windows will ask for administrator approval when you connect." },
+  { id: "tun", title: "TUN mode", icon: Shield, detail: "Route device traffic through the tunnel (Windows). Upstream resolver IPs bypass the TUN so the tunnel itself can reach them; everything else goes through the tunnel. Windows will ask for administrator approval when you connect." },
 ] as const;
 
 export function QuickSetup({ state, settings, resolver, locked, onRun }: {

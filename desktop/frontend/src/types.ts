@@ -249,6 +249,7 @@ export interface SettingsProfile {
   startupMode: string;
   pingWatchdogSeconds: number;
   logLevel: string;
+  logToFile: boolean;
   cottenDnsOptions: Record<string, CottenDNSOptionValue>;
 }
 
@@ -632,5 +633,5 @@ export interface SoarSettings {
  streamWindowKiB:number;sendBufferKiB:number;sessionIdleSeconds:number;dialTimeoutSeconds:number;
 }
 export interface SubscriptionSource {
- url:string;remoteId:string;allowHttp:boolean;updatedAt:number;intervalHours:number;upload:number;download:number;total:number;expiresAt:number;
+ url:string;remoteId:string;allowHttp:boolean;allowPrivate:boolean;updatedAt:number;intervalHours:number;upload:number;download:number;total:number;expiresAt:number;
 }

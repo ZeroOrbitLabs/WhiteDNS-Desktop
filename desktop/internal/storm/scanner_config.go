@@ -22,7 +22,7 @@ func renderScannerClientTOML(connection model.ConnectionProfile, listenPort int,
 	key := strings.TrimSpace(connection.EncryptionKey)
 	method := connection.EncryptionMethod
 	if method < 0 || method > 5 {
-		method = 1
+		method = 5
 	}
 	if listenPort <= 0 || listenPort > 65535 {
 		listenPort = 18000

@@ -648,10 +648,42 @@ func stripComment(line string) string {
 	return line
 }
 
+// escapeTOMLString escapes a TOML basic-string body fully, including
+// newline and other control characters.
+func escapeTOMLString(value string) string {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
 func formatTOMLValue(value any) string {
 	switch typed := value.(type) {
 	case string:
-		return strconv.Quote(typed)
+		return `"` + escapeTOMLString(typed) + `"`
 	case bool:
 		return strconv.FormatBool(typed)
 	case int:
@@ -663,11 +695,11 @@ func formatTOMLValue(value any) string {
 	case []string:
 		parts := make([]string, len(typed))
 		for index, item := range typed {
-			parts[index] = strconv.Quote(item)
+			parts[index] = `"` + escapeTOMLString(item) + `"`
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	default:
-		return strconv.Quote(fmt.Sprint(value))
+		return `"` + escapeTOMLString(fmt.Sprint(value)) + `"`
 	}
 }
 

@@ -14,6 +14,10 @@ description="${LINUX_PACKAGE_DESCRIPTION:-WhiteDNS desktop client}"
 maintainer="${LINUX_PACKAGE_MAINTAINER:-WhiteDNS <noreply@whitedns.local>}"
 license="${LINUX_PACKAGE_LICENSE:-LicenseRef-WhiteDNS}"
 linuxdeploy_url="${LINUXDEPLOY_URL:-https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage}"
+# linuxdeploy publishes only a floating "continuous" channel, so the exact
+# artifact is pinned by hash (recorded 2026-12-26). A changed upstream
+# artifact fails the build instead of being executed unverified.
+linuxdeploy_sha256="${LINUXDEPLOY_SHA256:-36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1}"
 linuxdeploy_bin="${LINUXDEPLOY_BIN:-}"
 
 case "$arch" in
@@ -129,6 +133,11 @@ download_linuxdeploy() {
 
   linuxdeploy_tmp="$tmp_dir/linuxdeploy-x86_64.AppImage"
   curl -fsSL "$linuxdeploy_url" -o "$linuxdeploy_tmp"
+  actual_sha256="$(sha256sum "$linuxdeploy_tmp" | awk '{print $1}')"
+  if [ "$actual_sha256" != "$linuxdeploy_sha256" ]; then
+    printf 'linuxdeploy checksum mismatch: got %s want %s\n' "$actual_sha256" "$linuxdeploy_sha256" >&2
+    exit 1
+  fi
   chmod 755 "$linuxdeploy_tmp"
   printf '%s\n' "$linuxdeploy_tmp"
 }

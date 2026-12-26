@@ -61,7 +61,7 @@ ENCRYPTION_KEY = "ignored"
 LISTEN_PORT = 19087
 PACKET_DUPLICATION_COUNT = 6
 LOG_LEVEL = "INFO"
-`, "Imported TOML", model.ImportTypeMasterDNS)
+`, "Imported TOML", model.ImportTypeMasterDNS, false)
 	if err != nil {
 		t.Fatal(err)
 	}

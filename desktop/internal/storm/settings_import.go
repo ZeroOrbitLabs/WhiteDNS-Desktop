@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"fmt"
 	"math"
+	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -13,6 +15,9 @@ import (
 )
 
 func ParseSettingsProfileTOML(rawText, suggestedName string, importType string) (model.SettingsProfile, error) {
+	if len(rawText) > 1<<20 {
+		return model.SettingsProfile{}, fmt.Errorf("settings import text exceeds 1024 KiB")
+	}
 	values, err := parseFlatTOML(rawText)
 	if err != nil {
 		return model.SettingsProfile{}, err
@@ -415,4 +420,53 @@ func parseTOMLFloat(raw string) (float64, error) {
 		return 0, fmt.Errorf("expected number")
 	}
 	return value, nil
+}
+
+// SettingsImportWarnings lists dangerous settings an imported profile would
+// apply: a non-loopback listener without SOCKS authentication (an open
+// proxy for the whole network) and file paths outside the app directory.
+// Import requires explicit user confirmation when this is non-empty; the
+// safe default is listen IP 127.0.0.1.
+func SettingsImportWarnings(profile model.SettingsProfile) []string {
+	warnings := []string{}
+	listenIPs := []string{profile.ListenIP, profile.StormDNSListenIP}
+	if profile.CottenDNSOptions != nil {
+		if value, ok := (*profile.CottenDNSOptions)["LISTEN_IP"].(string); ok {
+			listenIPs = append(listenIPs, value)
+		}
+	}
+	auth := profile.SOCKS5Authentication
+	if profile.CottenDNSOptions != nil {
+		if value, ok := (*profile.CottenDNSOptions)["SOCKS5_AUTH"].(bool); ok {
+			auth = value
+		}
+	}
+	for _, listenIP := range listenIPs {
+		ip := net.ParseIP(strings.TrimSpace(listenIP))
+		if ip != nil && !ip.IsLoopback() && !auth {
+			warnings = append(warnings, fmt.Sprintf("LISTEN_IP %s with SOCKS authentication off exposes an open proxy to your network. The safe default is 127.0.0.1.", listenIP))
+			break
+		}
+	}
+	paths := []string{profile.MTUServersFileName}
+	if profile.CottenDNSOptions != nil {
+		for key, value := range *profile.CottenDNSOptions {
+			if strings.HasSuffix(key, "_FILE") || strings.HasSuffix(key, "_DIR") || strings.HasSuffix(key, "_PATH") {
+				if text, ok := value.(string); ok {
+					paths = append(paths, text)
+				}
+			}
+		}
+	}
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		clean := filepath.Clean(path)
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			warnings = append(warnings, fmt.Sprintf("Imported file path %q points outside the app directory and will be read/written there.", path))
+		}
+	}
+	return warnings
 }

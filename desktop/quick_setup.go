@@ -25,15 +25,15 @@ func (a *App) SetTunnelMode(mode string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.connectionSelectionLockedLocked() {
-		return a.state, fmt.Errorf("disconnect before changing tunnel mode")
+		return model.CloneAppState(a.state), fmt.Errorf("disconnect before changing tunnel mode")
 	}
 	switch mode {
 	case "proxy", "vpn", "tun":
 	default:
-		return a.state, fmt.Errorf("unknown tunnel mode")
+		return model.CloneAppState(a.state), fmt.Errorf("unknown tunnel mode")
 	}
 	if mode == "tun" && !runtimemgr.TunModeSupported() {
-		return a.state, fmt.Errorf("automatic TUN mode is currently supported on Windows")
+		return model.CloneAppState(a.state), fmt.Errorf("automatic TUN mode is currently supported on Windows")
 	}
 	next := a.state
 	next.TunnelMode = mode
@@ -49,21 +49,21 @@ func (a *App) SetGlobalResolverProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.resolverSelectionLockedLocked() {
-		return a.state, fmt.Errorf("disconnect before changing the shared resolver")
+		return model.CloneAppState(a.state), fmt.Errorf("disconnect before changing the shared resolver")
 	}
 	id = strings.TrimSpace(id)
 	if id != "" {
 		idx := slices.IndexFunc(a.state.ResolverProfiles, func(p model.ResolverProfile) bool { return p.ID == id })
 		if idx < 0 {
-			return a.state, fmt.Errorf("resolver profile not found")
+			return model.CloneAppState(a.state), fmt.Errorf("resolver profile not found")
 		}
 		profile := a.state.ResolverProfiles[idx]
 		if strings.EqualFold(profile.ResolverSource, "file") {
 			if info, err := os.Stat(profile.ResolverFile); err != nil || info.IsDir() || profile.ResolverCount <= 0 {
-				return a.state, fmt.Errorf("resolver file is empty or unavailable")
+				return model.CloneAppState(a.state), fmt.Errorf("resolver file is empty or unavailable")
 			}
 		} else if !resolver.ValidateText(profile.ResolverText).IsValid {
-			return a.state, fmt.Errorf("add at least one valid resolver first")
+			return model.CloneAppState(a.state), fmt.Errorf("add at least one valid resolver first")
 		}
 	}
 	next := a.state
@@ -85,11 +85,11 @@ func (a *App) SaveGlobalResolvers(rawText string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.resolverSelectionLockedLocked() {
-		return a.state, fmt.Errorf("disconnect before changing the shared resolver")
+		return model.CloneAppState(a.state), fmt.Errorf("disconnect before changing the shared resolver")
 	}
 	validation := resolver.ValidateText(rawText)
 	if !validation.IsValid {
-		return a.state, fmt.Errorf("enter at least one valid resolver with no invalid entries (for example 1.1.1.1 or 8.8.8.8:53)")
+		return model.CloneAppState(a.state), fmt.Errorf("enter at least one valid resolver with no invalid entries (for example 1.1.1.1 or 8.8.8.8:53)")
 	}
 	next := a.state
 	next.ResolverProfiles = slices.Clone(next.ResolverProfiles)
@@ -108,7 +108,7 @@ func (a *App) saveQuickSetupLocked(next model.AppState) (model.AppState, error) 
 	next = profiles.NormalizeStatePreservingRuntime(next)
 	saved, err := a.store.SaveState(next)
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state = saved
 	return saved, nil
@@ -148,19 +148,19 @@ func (a *App) importGlobalResolverFilePath(path string) (model.ResolverImportRes
 	defer a.mu.Unlock()
 	// The connection may have changed while the native picker was open.
 	if a.resolverSelectionLockedLocked() {
-		return model.ResolverImportResult{State: a.state}, fmt.Errorf("disconnect before importing shared resolvers")
+		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, fmt.Errorf("disconnect before importing shared resolvers")
 	}
 	profile, err := a.store.ImportResolverFile(path)
 	if err != nil {
-		return model.ResolverImportResult{State: a.state}, err
+		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, err
 	}
 	next := a.state
 	next.ResolverProfiles = append(slices.Clone(next.ResolverProfiles), profile)
 	next.GlobalResolverProfileID = profile.ID
 	saved, err := a.saveQuickSetupLocked(next)
 	if err != nil {
-		_ = os.Remove(profile.ResolverFile)
-		return model.ResolverImportResult{State: a.state}, err
+		_ = a.store.RemoveManagedResolverFile(profile.ResolverFile)
+		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, err
 	}
 	return model.ResolverImportResult{State: saved, Profile: profile, Imported: profile.ResolverCount, Skipped: profile.ResolverInvalidCount}, nil
 }

@@ -29,6 +29,15 @@ const (
 type Store struct {
 	path string
 	mu   sync.Mutex
+	// loadWarning describes a recovered corrupt state file, if any.
+	loadWarning string
+}
+
+// LoadWarning returns the corrupt-state recovery warning from Load, if any.
+func (s *Store) LoadWarning() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadWarning
 }
 
 func NewStore(path string) *Store {
@@ -49,16 +58,38 @@ func (s *Store) Load() (model.AppState, error) {
 
 	var state model.AppState
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return model.DefaultAppState(), nil
+		return s.recoverCorruptStateLocked(err)
 	}
 	state, migrated, err := s.prepareStateLocked(state, false)
 	if err != nil {
-		return model.DefaultAppState(), nil
+		return s.recoverCorruptStateLocked(err)
 	}
 	if migrated {
 		_ = s.writeStateLocked(state)
 	}
 	return state, nil
+}
+
+// recoverCorruptStateLocked preserves the unreadable state file as
+// state.json.corrupt-<timestamp> instead of silently overwriting it on the
+// next save, and records a warning for the UI.
+func (s *Store) recoverCorruptStateLocked(cause error) (model.AppState, error) {
+	backup := fmt.Sprintf("%s.corrupt-%s", s.path, time.Now().Format("20060102-150405"))
+	for attempt := 1; ; attempt++ {
+		candidate := backup
+		if attempt > 1 {
+			candidate = fmt.Sprintf("%s-%d", backup, attempt)
+		}
+		if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+			backup = candidate
+			break
+		}
+	}
+	if err := os.Rename(s.path, backup); err != nil {
+		return model.AppState{}, fmt.Errorf("saved state is corrupt (%v) and could not be preserved at %s: %w", cause, backup, err)
+	}
+	s.loadWarning = fmt.Sprintf("Saved settings could not be read and were preserved as %s. WhiteDNS started with default settings; restore a backup or re-import your profiles.", filepath.Base(backup))
+	return model.DefaultAppState(), nil
 }
 
 func (s *Store) Save(state model.AppState) error {
@@ -371,7 +402,7 @@ func normalizeConnections(profiles []model.ConnectionProfile) []model.Connection
 		profile = model.NormalizeConnectionProfileDomains(profile)
 		profile.EncryptionKey = strings.TrimSpace(profile.EncryptionKey)
 		if profile.EncryptionMethod < 0 || profile.EncryptionMethod > 5 {
-			profile.EncryptionMethod = 1
+			profile.EncryptionMethod = 5
 		}
 		profile.ResolverProfileID = strings.TrimSpace(profile.ResolverProfileID)
 		out = append(out, profile)
@@ -1052,6 +1083,39 @@ func (s *Store) uniqueManagedResolverPathLocked(profileID string) string {
 			return path
 		}
 	}
+}
+
+// RemoveManagedResolverFile deletes a resolver file only when it lives
+// directly inside the app-managed resolvers directory. A profile pointing
+// at the user's own file (legacy state, crafted backup) is never deleted.
+func (s *Store) RemoveManagedResolverFile(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.resolverDirLocked()
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(absDir); err == nil {
+		absDir = resolved
+	}
+	absPath, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil || absPath == absDir {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		absPath = resolved
+	} else {
+		return false
+	}
+	if filepath.Dir(absPath) != absDir {
+		return false
+	}
+	info, err := os.Lstat(absPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return os.Remove(absPath) == nil
 }
 
 func (s *Store) resolverDirLocked() string {

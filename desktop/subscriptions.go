@@ -21,7 +21,7 @@ func attachImportedResolvers(state *model.AppState, p *model.ConnectionProfile) 
 
 // Do not hold the app state lock during network I/O. Apply to the latest state
 // after download, and never modify profiles underneath an active connection.
-func (a *App) ImportSubscription(address string, allowHTTP bool) (model.AppState, error) {
+func (a *App) ImportSubscription(address string, allowHTTP bool, allowPrivate bool) (model.AppState, error) {
 	a.subscriptionMu.Lock()
 	defer a.subscriptionMu.Unlock()
 	a.mu.Lock()
@@ -34,22 +34,22 @@ func (a *App) ImportSubscription(address string, allowHTTP bool) (model.AppState
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	doc, err := profiles.FetchSubscription(ctx, address, allowHTTP)
+	doc, err := profiles.FetchSubscription(ctx, address, allowHTTP, allowPrivate)
 	if err != nil {
 		return a.GetAppState(), err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.connectionSelectionLockedLocked() {
-		return a.state, fmt.Errorf("disconnect before changing subscription profiles")
+		return model.CloneAppState(a.state), fmt.Errorf("disconnect before changing subscription profiles")
 	}
-	previous := a.state
+	previous := model.CloneAppState(a.state)
 	a.state = profiles.ApplySubscription(a.state, doc, true)
 	a.selectSettingsForEngineLocked(doc.Profiles[0].ImportType)
 	saved, err := a.saveLocked()
 	if err != nil {
 		a.state = previous
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	return saved, nil
 }
@@ -59,7 +59,7 @@ func (a *App) RefreshSubscriptions(onlyDue bool) (model.AppState, error) {
 	defer a.subscriptionMu.Unlock()
 	a.mu.Lock()
 	if a.connectionSelectionLockedLocked() {
-		s := a.state
+		s := model.CloneAppState(a.state)
 		a.mu.Unlock()
 		return s, fmt.Errorf("disconnect before refreshing subscriptions")
 	}
@@ -79,7 +79,7 @@ func (a *App) RefreshSubscriptions(onlyDue bool) (model.AppState, error) {
 		if onlyDue && time.Now().UnixMilli()-source.UpdatedAt < int64(max(1, source.IntervalHours))*3600000 {
 			continue
 		}
-		doc, err := profiles.FetchSubscription(ctx, source.URL, source.AllowHTTP)
+		doc, err := profiles.FetchSubscription(ctx, source.URL, source.AllowHTTP, source.AllowPrivate)
 		if err != nil {
 			failures++
 			continue
@@ -96,7 +96,7 @@ func (a *App) RefreshSubscriptions(onlyDue bool) (model.AppState, error) {
 			}
 		}
 		if exists {
-			previous := a.state
+			previous := model.CloneAppState(a.state)
 			a.state = profiles.ApplySubscription(a.state, doc, false)
 			for _, p := range a.state.ConnectionProfiles {
 				if p.ID == a.state.SelectedConnectionProfileID {

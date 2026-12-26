@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
+	goruntime "runtime"
 
-	"whitedns-desktop/internal/model"
 	"os"
 	"strings"
 	"time"
+	"whitedns-desktop/internal/model"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -35,7 +37,7 @@ func (a *App) SaveBackup() (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", nil
 	}
-	if err := os.WriteFile(path, []byte(strings.TrimSpace(rawText)+"\n"), 0o600); err != nil {
+	if err := writePrivateFile(path, []byte(strings.TrimSpace(rawText)+"\n")); err != nil {
 		return "", fmt.Errorf("save backup: %w", err)
 	}
 	return path, nil
@@ -84,13 +86,13 @@ func defaultBackupFilename(now time.Time) string {
 // large legitimate backups, which previously failed as "too large".
 func (a *App) ImportBackupFile() (model.AppState, error) {
 	if a.ctx == nil {
-		return a.state, fmt.Errorf("file picker is unavailable")
+		return model.CloneAppState(a.state), fmt.Errorf("file picker is unavailable")
 	}
 	a.mu.Lock()
 	disconnected := a.state.Runtime.Status == model.RuntimeDisconnected || a.state.Runtime.Status == model.RuntimeFailed
 	a.mu.Unlock()
 	if !disconnected {
-		return a.state, fmt.Errorf("backup can only be restored while disconnected")
+		return model.CloneAppState(a.state), fmt.Errorf("backup can only be restored while disconnected")
 	}
 	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Open WhiteDNS full backup",
@@ -100,22 +102,52 @@ func (a *App) ImportBackupFile() (model.AppState, error) {
 		},
 	})
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	if strings.TrimSpace(path) == "" {
-		return a.state, nil
+		return model.CloneAppState(a.state), nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return a.state, fmt.Errorf("open backup: %w", err)
+		return model.CloneAppState(a.state), fmt.Errorf("open backup: %w", err)
 	}
 	defer file.Close()
 	next, err := a.store.ImportBackupReader(file, maxBackupFileBytes)
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.mu.Lock()
 	a.state = next
 	a.mu.Unlock()
 	return next, nil
+}
+
+// writePrivateFile writes sensitive plaintext (backups contain keys) with
+// 0600 permissions even when the destination file already exists with wider
+// permissions: WriteFile's mode only applies to newly created files.
+func writePrivateFile(path string, data []byte) error {
+	if goruntime.GOOS == "windows" {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			_ = os.Chmod(path, 0o600)
+		}
+		return os.WriteFile(path, data, 0o600)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".whitedns-private-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }

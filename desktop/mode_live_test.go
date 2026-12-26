@@ -30,7 +30,7 @@ func TestLiveDesktopModes(t *testing.T) {
 	if err != nil {
 		t.Fatal("private subscription file unavailable")
 	}
-	doc, err := profiles.ParseSubscription("https://test.invalid/sub/private", string(raw), http.Header{}, false, time.Now())
+	doc, err := profiles.ParseSubscription("https://test.invalid/sub/private", string(raw), http.Header{}, false, false, time.Now())
 	if err != nil {
 		t.Fatal("private subscription could not be parsed")
 	}

@@ -248,14 +248,20 @@ func parsePort(raw string) (int, bool) {
 	if raw == "" {
 		return 0, false
 	}
+	if len(raw) > 5 {
+		return 0, false
+	}
 	port := 0
 	for _, r := range raw {
 		if r < '0' || r > '9' {
 			return 0, false
 		}
 		port = port*10 + int(r-'0')
+		if port > 65535 {
+			return 0, false
+		}
 	}
-	return port, port >= 1 && port <= 65535
+	return port, port >= 1
 }
 
 func resolverTargetNeedsBrackets(target string) bool {

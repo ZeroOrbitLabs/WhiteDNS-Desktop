@@ -40,7 +40,7 @@ func TestManagerStopDuringXrayValidationDoesNotLeaveProxy(t *testing.T) {
 	runner.gsettings["org.gnome.system.proxy|mode"] = "'none'"
 	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
 	internalPort, publicPort := freePort(t), freePort(t)
-	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), BinaryPath: helper, XrayBinaryPath: binary, StartTimeout: time.Second, StopTimeout: time.Second, SystemProxyPlatform: "linux", SystemProxyRunner: runner.run}, Callbacks{})
+	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), BinaryPath: helper, XrayBinaryPath: binary, TunnelProbe: func(context.Context, string, string, string) error { return nil }, StartTimeout: time.Second, StopTimeout: time.Second, SystemProxyPlatform: "linux", SystemProxyRunner: runner.run}, Callbacks{})
 	cfg := storm.LaunchConfig{
 		Settings:          model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: publicPort},
 		MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: internalPort},
@@ -150,7 +150,7 @@ func TestManagerStopWaitsForInFlightProxyApplication(t *testing.T) {
 	}
 	internalPort, publicPort := freePort(t), freePort(t)
 	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), BinaryPath: helper,
-		XrayBinaryPath: xray, StartTimeout: time.Second, StopTimeout: time.Second,
+		XrayBinaryPath: xray, TunnelProbe: func(context.Context, string, string, string) error { return nil }, StartTimeout: time.Second, StopTimeout: time.Second,
 		SystemProxyPlatform: "linux", SystemProxyRunner: proxyRunner}, Callbacks{})
 	cfg := storm.LaunchConfig{
 		Settings:          model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: publicPort},

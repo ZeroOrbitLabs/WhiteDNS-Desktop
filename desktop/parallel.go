@@ -121,6 +121,16 @@ func (a *App) SaveParallelTestPresets(presetIDs []string) (model.AppState, error
 }
 
 func (a *App) StartParallelTest(presetIDs []string) (model.ParallelTestState, error) {
+	release, ok := a.tryAcquireActivity("parallel-test")
+	if !ok {
+		return a.GetParallelTestState(), fmt.Errorf("another connection activity is already starting")
+	}
+	claimed := true
+	defer func() {
+		if claimed {
+			release()
+		}
+	}()
 	a.parallelMu.Lock()
 	if a.parallelState.Status == model.ParallelTestRunning {
 		state := cloneParallelTestState(a.parallelState)
@@ -180,7 +190,11 @@ func (a *App) StartParallelTest(presetIDs []string) (model.ParallelTestState, er
 	a.parallelMu.Unlock()
 	a.emit("parallel-test:state", state)
 
-	go a.runParallelTest(ctx, runID, baseState, presets)
+	claimed = false
+	go func() {
+		defer release()
+		a.runParallelTest(ctx, runID, baseState, presets)
+	}()
 	return state, nil
 }
 

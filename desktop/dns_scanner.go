@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -730,11 +731,9 @@ func (a *App) runDNSScannerProcess(ctx context.Context, runID int64, binaryPath 
 	outputDone := make(chan struct{})
 	go func() {
 		defer close(outputDone)
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 1024), 1024*1024)
-		for scanner.Scan() {
-			a.handleDNSScannerLogLine(runID, scanner.Text())
-		}
+		drainScannerOutput(stdout, 1024*1024, func(line string) {
+			a.handleDNSScannerLogLine(runID, line)
+		})
 	}()
 
 	err = cmd.Wait()
@@ -1947,4 +1946,45 @@ func cloneScannerState(state model.ScannerState) model.ScannerState {
 		state.TestingPaths = nil
 	}
 	return state
+}
+
+// drainScannerOutput reads lines with a hard per-line cap and always keeps
+// draining: a line longer than the cap is truncated and its remainder
+// discarded, so the child never blocks on a full pipe while Wait hangs.
+func drainScannerOutput(reader io.Reader, maxLine int, handle func(string)) {
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	var line []byte
+	overflowing := false
+	for {
+		chunk, err := buffered.ReadSlice('\n')
+		if len(chunk) > 0 {
+			endsLine := chunk[len(chunk)-1] == '\n'
+			body := chunk
+			if endsLine {
+				body = chunk[:len(chunk)-1]
+			}
+			if !overflowing {
+				if len(line)+len(body) > maxLine {
+					line = append(line, body[:maxLine-len(line)]...)
+					overflowing = true
+				} else {
+					line = append(line, body...)
+				}
+			}
+			if endsLine {
+				handle(strings.TrimSuffix(string(line), "\r"))
+				line = line[:0]
+				overflowing = false
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if len(line) > 0 {
+				handle(strings.TrimSuffix(string(line), "\r"))
+			}
+			return
+		}
+	}
 }

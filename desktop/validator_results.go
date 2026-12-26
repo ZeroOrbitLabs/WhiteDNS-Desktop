@@ -114,7 +114,7 @@ type validatorResultFileMeta struct {
 }
 
 func newValidatorCSVWriter(dir string, startedAt int64) (*validatorCSVWriter, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create validator results directory: %w", err)
 	}
 	file, name, path, err := createValidatorCSVFile(dir, startedAt)
@@ -164,7 +164,7 @@ func createValidatorCSVFile(dir string, startedAt int64) (*os.File, string, stri
 			name = fmt.Sprintf("%s-%03d%s", base, idx, validatorResultCSVExt)
 		}
 		path := filepath.Join(dir, name)
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			return file, name, path, nil
 		}
@@ -278,10 +278,20 @@ func (w *validatorCSVWriter) flush(buffered *bufio.Writer, csvWriter *csv.Writer
 	return nil
 }
 
+// csvSafeCell neutralizes spreadsheet formula injection: a cell starting
+// (after whitespace) with =, +, - or @ is prefixed with an apostrophe.
+func csvSafeCell(value string) string {
+	trimmed := strings.TrimLeft(value, " \t\r")
+	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + value
+	}
+	return value
+}
+
 func validatorCSVRecordRow(record validatorCSVRecord) []string {
 	result := record.Result
 	dnsOK := result.DNS.UDPResponsive || result.DNS.TCPResponsive
-	return []string{
+	row := []string{
 		record.Timestamp.Format(time.RFC3339Nano),
 		result.Endpoint,
 		result.Host,
@@ -307,6 +317,10 @@ func validatorCSVRecordRow(record validatorCSVRecord) []string {
 		strings.Join(result.Score.Reasons, " | "),
 		strings.Join(result.Errors, " | "),
 	}
+	for i := range row {
+		row[i] = csvSafeCell(row[i])
+	}
+	return row
 }
 
 func formatValidatorCSVInt64(value int64) string {
@@ -418,7 +432,7 @@ func writeValidatorResultMetadata(path string, state model.ValidatorState) error
 	}
 	metaPath := validatorResultMetaPath(path)
 	tmpPath := metaPath + ".tmp"
-	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, metaPath)

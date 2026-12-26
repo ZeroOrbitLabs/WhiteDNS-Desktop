@@ -102,13 +102,23 @@ func TestSoarScannerRunsDedicatedHelperPersistsResultsAndCancels(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, source).CombinedOutput(); err != nil {
 		t.Fatalf("build helper: %v %s", err, out)
 	}
-	t.Setenv("WHITEDNS_CLIENTS_DIR", dir)
 	for _, test := range []struct{ mode, status string }{
 		{"complete", model.ScannerCompleted}, {"cancel", model.ScannerCancelled}, {"fail", model.ScannerFailed},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
 			t.Setenv("SCANNER_TEST_MODE", test.mode)
 			work := t.TempDir()
+			clientsDir := filepath.Join(work, "runtime", "dns-scanner", "clients")
+			if err := os.MkdirAll(clientsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rawHelper, err := os.ReadFile(binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(clientsDir, name), rawHelper, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			input := filepath.Join(work, "input.resolvers")
 			if err := os.WriteFile(input, []byte("192.0.2.53:5353\n198.51.100.53\n"), 0o600); err != nil {
 				t.Fatal(err)

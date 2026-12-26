@@ -269,3 +269,28 @@ func TestBuildLaunchConfigConvertsLegacyStormDNSSettingsForMasterDNSLaunch(t *te
 		t.Fatalf("expected launch settings to use MasterDNS import type: %#v / %#v", cfg.Settings, cfg.MasterDNSSettings)
 	}
 }
+
+func TestEscapeTOMLControlCharacters(t *testing.T) {
+	got := escape("a\"b\\c\nd\te\x01f\x7fg")
+	want := `a\"b\\c\nd\te\u0001f\u007Fg`
+	if got != want {
+		t.Fatalf("escape = %q, want %q", got, want)
+	}
+}
+
+func TestSettingsImportWarningsUnsafeListenAndPath(t *testing.T) {
+	profile := model.DefaultSettingsProfile()
+	profile.StormDNSListenIP = "0.0.0.0"
+	profile.SOCKS5Authentication = false
+	profile.MTUServersFileName = "/etc/passwd"
+	warnings := SettingsImportWarnings(profile)
+	if len(warnings) != 2 {
+		t.Fatalf("expected 2 warnings, got %v", warnings)
+	}
+	profile.StormDNSListenIP = "127.0.0.1"
+	profile.ListenIP = "127.0.0.1"
+	profile.MTUServersFileName = "mtu.txt"
+	if warnings := SettingsImportWarnings(profile); len(warnings) != 0 {
+		t.Fatalf("safe profile warned: %v", warnings)
+	}
+}

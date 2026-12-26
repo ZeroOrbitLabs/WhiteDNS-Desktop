@@ -64,7 +64,7 @@ func TestSubscriptionRefreshRetainsPinnedResolverFromRemovedAccount(t *testing.T
 func TestSubscriptionRefreshPreservesPreferencesAndPersists(t *testing.T) {
 	address := "https://panel.example.org/sub/private"
 	headers := http.Header{"Subscription-Userinfo": []string{"upload=12; download=34; total=10737418240; expire=2000000000"}, "Profile-Update-Interval": []string{"12"}}
-	doc, err := ParseSubscription(address, base64.StdEncoding.EncodeToString([]byte(soarLink(t, "account", 7)+"\n")), headers, false, time.Now())
+	doc, err := ParseSubscription(address, base64.StdEncoding.EncodeToString([]byte(soarLink(t, "account", 7)+"\n")), headers, false, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestSubscriptionRefreshPreservesPreferencesAndPersists(t *testing.T) {
 			first.ConnectionProfiles[i].ResolverProfileID = "personal"
 		}
 	}
-	secondDoc, err := ParseSubscription(address, soarLink(t, "account", 8), headers, false, time.Now())
+	secondDoc, err := ParseSubscription(address, soarLink(t, "account", 8), headers, false, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestSubscriptionRefreshPreservesPreferencesAndPersists(t *testing.T) {
 func TestSubscriptionRejectsPartialDuplicateAndOversizedResponses(t *testing.T) {
 	link := soarLink(t, "account", 7)
 	for _, body := range []string{"", "<html>Error</html>", link + "\nhttps://elsewhere.example/", link + "\n" + link, strings.Repeat("x", maxSubscriptionBytes+1)} {
-		if _, err := ParseSubscription("https://example.org/sub/x", body, nil, false, time.Now()); err == nil {
+		if _, err := ParseSubscription("https://example.org/sub/x", body, nil, false, false, time.Now()); err == nil {
 			t.Fatal("invalid subscription accepted")
 		}
 	}
@@ -150,16 +150,16 @@ func TestSubscriptionHTTPConsentRedirectsAndFailures(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	if _, err := FetchSubscription(context.Background(), server.URL+"/ok", false); err == nil {
+	if _, err := FetchSubscription(context.Background(), server.URL+"/ok", false, false); err == nil {
 		t.Fatal("HTTP without consent accepted")
 	}
 	for _, path := range []string{"/ok", "/redirect"} {
-		if doc, err := FetchSubscription(context.Background(), server.URL+path, true); err != nil || len(doc.Profiles) != 1 {
+		if doc, err := FetchSubscription(context.Background(), server.URL+path, true, true); err != nil || len(doc.Profiles) != 1 {
 			t.Fatal("fetch failed", err)
 		}
 	}
 	for _, path := range []string{"/loop", "/revoked", "/inactive", "/large"} {
-		_, err := FetchSubscription(context.Background(), server.URL+path, true)
+		_, err := FetchSubscription(context.Background(), server.URL+path, true, true)
 		if err == nil || strings.Contains(err.Error(), server.URL) {
 			t.Fatal("invalid response accepted or URL leaked", err)
 		}

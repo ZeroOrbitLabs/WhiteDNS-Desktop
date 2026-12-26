@@ -103,6 +103,7 @@ type SubscriptionSource struct {
 	URL           string `json:"url"`
 	RemoteID      string `json:"remoteId"`
 	AllowHTTP     bool   `json:"allowHttp"`
+	AllowPrivate  bool   `json:"allowPrivate"`
 	UpdatedAt     int64  `json:"updatedAt"`
 	IntervalHours int    `json:"intervalHours"`
 	Upload        int64  `json:"upload"`

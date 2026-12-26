@@ -44,7 +44,7 @@ type AppApi = {
   SetGlobalResolverProfile(id: string): Promise<AppState>;
   SaveGlobalResolvers(rawText: string): Promise<AppState>;
   GetAppState(): Promise<AppState>;
-  ImportSubscription(url: string, allowHTTP: boolean): Promise<AppState>;
+  ImportSubscription(url: string, allowHTTP: boolean, allowPrivate: boolean): Promise<AppState>;
   RefreshSubscriptions(onlyDue: boolean): Promise<AppState>;
   CheckFirewallStatus(): Promise<FirewallStatus>;
   GetSystemLANIP(): Promise<string>;
@@ -64,7 +64,7 @@ type AppApi = {
   ReorderResolverProfiles(ids: string[]): Promise<AppState>;
   GetResolverProfilePreview(id: string, offset: number, limit: number): Promise<ResolverPreviewPage>;
   SaveSettingsProfile(profile: SettingsProfile): Promise<AppState>;
-  ImportSettingsProfileToml(rawText: string, suggestedName: string, importType: string): Promise<AppState>;
+  ImportSettingsProfileToml(rawText: string, suggestedName: string, importType: string, confirmUnsafe: boolean): Promise<AppState>;
   DeleteSettingsProfile(id: string): Promise<AppState>;
   SelectSettingsProfile(id: string): Promise<AppState>;
   ReorderSettingsProfiles(ids: string[]): Promise<AppState>;
@@ -156,7 +156,7 @@ export const backend = {
   checkFirewallStatus: () => app().CheckFirewallStatus(),
   getSystemLANIP: () => app().GetSystemLANIP(),
   saveConnectionProfile: (profile: ConnectionProfile) => app().SaveConnectionProfile(profile),
-  importSubscription: (url: string, allowHTTP: boolean) => app().ImportSubscription(url,allowHTTP),
+  importSubscription: (url: string, allowHTTP: boolean, allowPrivate: boolean) => app().ImportSubscription(url, allowHTTP, allowPrivate),
   refreshSubscriptions: (onlyDue: boolean) => app().RefreshSubscriptions(onlyDue),
   importConnectionProfiles: (rawText: string, importType: string) => app().ImportConnectionProfiles(rawText, importType),
   deleteConnectionProfile: (id: string) => app().DeleteConnectionProfile(id),
@@ -173,7 +173,7 @@ export const backend = {
   reorderResolverProfiles: (ids: string[]) => app().ReorderResolverProfiles(ids),
   getResolverProfilePreview: (id: string, offset: number, limit: number) => app().GetResolverProfilePreview(id, offset, limit),
   saveSettingsProfile: (profile: SettingsProfile) => app().SaveSettingsProfile(profile),
-  importSettingsProfileToml: (rawText: string, suggestedName: string, importType: string) => app().ImportSettingsProfileToml(rawText, suggestedName, importType),
+  importSettingsProfileToml: (rawText: string, suggestedName: string, importType: string, confirmUnsafe: boolean) => app().ImportSettingsProfileToml(rawText, suggestedName, importType, confirmUnsafe),
   deleteSettingsProfile: (id: string) => app().DeleteSettingsProfile(id),
   selectSettingsProfile: (id: string) => app().SelectSettingsProfile(id),
   reorderSettingsProfiles: (ids: string[]) => app().ReorderSettingsProfiles(ids),

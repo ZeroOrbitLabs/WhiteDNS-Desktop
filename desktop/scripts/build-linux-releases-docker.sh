@@ -2,7 +2,7 @@
 set -eu
 
 docker_bin="${LINUX_DOCKER:-docker}"
-image="${LINUX_DOCKER_IMAGE:-golang:1.25-bookworm}"
+image="${LINUX_DOCKER_IMAGE:-golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437}"
 node_major="${LINUX_NODE_MAJOR:-24}"
 platforms="${ALL_LINUX_PLATFORMS:-linux/amd64,linux/arm64}"
 version="${VERSION:-1.0.0}"

@@ -40,6 +40,10 @@ var (
 	runtimeLogConnectionArrow   = regexp.MustCompile(`->\s*\[redacted-endpoint\]`)
 	runtimeLogDialDestination   = regexp.MustCompile(`\bto\s+\[redacted-endpoint\]`)
 	runtimeLogListenDestination = regexp.MustCompile(`\blisten=\[redacted-endpoint\]`)
+	runtimeLogSecretField       = regexp.MustCompile(`(?i)\b(encryption[_-]?key|key|password|passwd|passphrase|pass|token|secret|credential|auth|authorization|cookie|set-cookie|socks5[_-]?(?:user|pass)|username|user)\s*[:=]\s*("[^"]*"|'[^']*'|\S+)`)
+	runtimeLogBearer            = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
+	runtimeLogJWT               = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	runtimeLogPrivateKey        = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
 )
 
 type App struct {
@@ -48,7 +52,12 @@ type App struct {
 	manager   *runtimemgr.Manager
 	configDir string
 
-	mu                         sync.Mutex
+	mu sync.Mutex
+	// activityMu/activity atomically claim the single connection slot so a
+	// parallel test, a profile test and a real connection can never start
+	// at the same time (check-then-act across separate mutexes raced).
+	activityMu                 sync.Mutex
+	activity                   string
 	subscriptionMu             sync.Mutex
 	state                      model.AppState
 	parallelMu                 sync.Mutex
@@ -157,6 +166,10 @@ func newAppInConfigDir(configDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	if warning := store.LoadWarning(); warning != "" {
+		state.Runtime.Message = warning
+		state.Runtime.Logs = appendRuntimeLog([]string{warning}, state.Runtime.Logs...)
+	}
 	app.state = state
 	return app, nil
 }
@@ -197,7 +210,7 @@ func (a *App) shutdown(ctx context.Context) {
 func (a *App) GetAppState() model.AppState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.state
+	return model.CloneAppState(a.state)
 }
 
 func (a *App) CheckFirewallStatus() model.FirewallStatus {
@@ -223,12 +236,12 @@ func (a *App) SaveConnectionProfile(profile model.ConnectionProfile) (model.AppS
 	profile = model.NormalizeConnectionProfileDomains(profile)
 	if profile.ImportType == model.ImportTypeSoar {
 		if err := model.ValidateSoarProfile(profile); err != nil {
-			return a.state, err
+			return model.CloneAppState(a.state), err
 		}
 	}
 	profile.EncryptionKey = strings.TrimSpace(profile.EncryptionKey)
 	if profile.EncryptionMethod < 0 || profile.EncryptionMethod > 5 {
-		profile.EncryptionMethod = 1
+		profile.EncryptionMethod = 5
 	}
 
 	found := false
@@ -258,7 +271,7 @@ func (a *App) ImportConnectionProfiles(rawText string, importType string) (model
 
 	imported, err := profiles.ParseConnectionProfileImports(rawText, a.state.SelectedResolverProfileID, importType)
 	if err != nil {
-		return model.ConnectionImportResult{State: a.state}, err
+		return model.ConnectionImportResult{State: model.CloneAppState(a.state)}, err
 	}
 
 	existingIDs := make(map[string]struct{}, len(a.state.ConnectionProfiles)+len(imported))
@@ -271,7 +284,7 @@ func (a *App) ImportConnectionProfiles(rawText string, importType string) (model
 		}
 	}
 
-	previous := a.state
+	previous := model.CloneAppState(a.state)
 	nextState := a.state
 	nextState.ConnectionProfiles = slices.Clone(a.state.ConnectionProfiles)
 	nextState.ResolverProfiles = slices.Clone(a.state.ResolverProfiles)
@@ -297,7 +310,7 @@ func (a *App) ImportConnectionProfiles(rawText string, importType string) (model
 		added++
 	}
 	if added == 0 {
-		return model.ConnectionImportResult{State: a.state, Skipped: skipped}, nil
+		return model.ConnectionImportResult{State: model.CloneAppState(a.state), Skipped: skipped}, nil
 	}
 	a.state = nextState
 	if !a.connectionSelectionLockedLocked() {
@@ -319,7 +332,7 @@ func (a *App) CreateResolverProfileFromValidatorResults(request model.ValidatorR
 	defer a.mu.Unlock()
 
 	if len(request.Results) == 0 {
-		return model.ResolverImportResult{State: a.state}, fmt.Errorf("no validator results selected")
+		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, fmt.Errorf("no validator results selected")
 	}
 
 	resolverLines := make([]string, 0, len(request.Results))
@@ -333,7 +346,7 @@ func (a *App) CreateResolverProfileFromValidatorResults(request model.ValidatorR
 	imported := len(validation.NormalizedResolvers)
 	skipped := len(request.Results) - imported
 	if imported == 0 {
-		return model.ResolverImportResult{State: a.state, Imported: imported, Skipped: skipped}, fmt.Errorf("no valid validator results selected")
+		return model.ResolverImportResult{State: model.CloneAppState(a.state), Imported: imported, Skipped: skipped}, fmt.Errorf("no valid validator results selected")
 	}
 
 	profile := model.ResolverProfile{
@@ -373,10 +386,10 @@ func (a *App) DeleteConnectionProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if id == model.DefaultConnectionProfileID {
-		return a.state, fmt.Errorf("default connection profile cannot be deleted")
+		return model.CloneAppState(a.state), fmt.Errorf("default connection profile cannot be deleted")
 	}
 	if a.state.Runtime.Status != model.RuntimeDisconnected && a.state.Runtime.ActiveConnectionID == id {
-		return a.state, fmt.Errorf("active connection profile cannot be deleted")
+		return model.CloneAppState(a.state), fmt.Errorf("active connection profile cannot be deleted")
 	}
 	a.state.ConnectionProfiles = slices.DeleteFunc(a.state.ConnectionProfiles, func(profile model.ConnectionProfile) bool {
 		return profile.ID == id
@@ -396,11 +409,11 @@ func (a *App) DeleteConnectionProfiles(ids []string) (model.AppState, error) {
 		remove[trimmed] = struct{}{}
 	}
 	if len(remove) == 0 {
-		return a.state, nil
+		return model.CloneAppState(a.state), nil
 	}
 	if a.state.Runtime.Status != model.RuntimeDisconnected {
 		if _, ok := remove[a.state.Runtime.ActiveConnectionID]; ok {
-			return a.state, fmt.Errorf("active connection profile cannot be deleted")
+			return model.CloneAppState(a.state), fmt.Errorf("active connection profile cannot be deleted")
 		}
 	}
 	a.state.ConnectionProfiles = slices.DeleteFunc(a.state.ConnectionProfiles, func(profile model.ConnectionProfile) bool {
@@ -424,10 +437,10 @@ func (a *App) SelectConnectionProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !slices.ContainsFunc(a.state.ConnectionProfiles, func(profile model.ConnectionProfile) bool { return profile.ID == id }) {
-		return a.state, fmt.Errorf("connection profile not found")
+		return model.CloneAppState(a.state), fmt.Errorf("connection profile not found")
 	}
 	if a.connectionSelectionLockedLocked() {
-		return a.state, fmt.Errorf("connection profile cannot be changed while connected")
+		return model.CloneAppState(a.state), fmt.Errorf("connection profile cannot be changed while connected")
 	}
 	a.state.SelectedConnectionProfileID = id
 	for _, profile := range a.state.ConnectionProfiles {
@@ -449,7 +462,7 @@ func (a *App) ReorderConnectionProfiles(ids []string) (model.AppState, error) {
 		return profile.ID
 	}, "connection profile")
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state.ConnectionProfiles = reordered
 	return a.saveLocked()
@@ -476,17 +489,17 @@ func (a *App) saveResolverProfile(profile model.ResolverProfile, selectAfterSave
 	}
 	if strings.EqualFold(strings.TrimSpace(profile.ResolverSource), "file") {
 		if strings.TrimSpace(profile.ResolverFile) == "" {
-			return a.state, fmt.Errorf("resolver profile file is missing")
+			return model.CloneAppState(a.state), fmt.Errorf("resolver profile file is missing")
 		}
 		if info, err := os.Stat(profile.ResolverFile); err != nil || info.IsDir() {
-			return a.state, fmt.Errorf("resolver profile file is unavailable")
+			return model.CloneAppState(a.state), fmt.Errorf("resolver profile file is unavailable")
 		}
 		profile.ResolverSource = "file"
 		profile.ResolverText = ""
 	} else if !profiles.ResolverTextShouldBeFileBacked(profile.ResolverText) {
 		validation := resolver.ValidateText(profile.ResolverText)
 		if profile.ID != model.DefaultResolverProfileID && !validation.IsValid {
-			return a.state, fmt.Errorf("resolver profile must contain at least one valid resolver and no invalid entries")
+			return model.CloneAppState(a.state), fmt.Errorf("resolver profile must contain at least one valid resolver and no invalid entries")
 		}
 		profile.ResolverSource = "inline"
 		profile.ResolverText = validation.NormalizedText
@@ -540,7 +553,7 @@ func (a *App) importResolverProfileFilePath(path string) (model.ResolverImportRe
 
 	profile, err := a.store.ImportResolverFile(path)
 	if err != nil {
-		return model.ResolverImportResult{State: a.state}, err
+		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, err
 	}
 	a.state.ResolverProfiles = append(a.state.ResolverProfiles, profile)
 	if !a.resolverSelectionLockedLocked() {
@@ -560,17 +573,17 @@ func (a *App) DeleteResolverProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if id == model.DefaultResolverProfileID {
-		return a.state, fmt.Errorf("default resolver profile cannot be deleted")
+		return model.CloneAppState(a.state), fmt.Errorf("default resolver profile cannot be deleted")
 	}
 	if id == a.state.GlobalResolverProfileID {
-		return a.state, fmt.Errorf("turn off Use for all connections in Quick setup before deleting the shared resolver")
+		return model.CloneAppState(a.state), fmt.Errorf("turn off Use for all connections in Quick setup before deleting the shared resolver")
 	}
 	if a.resolverSelectionLockedLocked() && a.resolverProfileIsEffectiveLocked(id) {
-		return a.state, fmt.Errorf("active resolver profile cannot be deleted while connected")
+		return model.CloneAppState(a.state), fmt.Errorf("active resolver profile cannot be deleted while connected")
 	}
 	for _, profile := range a.state.ResolverProfiles {
 		if profile.ID == id && strings.EqualFold(profile.ResolverSource, "file") && strings.TrimSpace(profile.ResolverFile) != "" {
-			_ = os.Remove(profile.ResolverFile)
+			_ = a.store.RemoveManagedResolverFile(profile.ResolverFile)
 			break
 		}
 	}
@@ -589,10 +602,10 @@ func (a *App) SelectResolverProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !slices.ContainsFunc(a.state.ResolverProfiles, func(profile model.ResolverProfile) bool { return profile.ID == id }) {
-		return a.state, fmt.Errorf("resolver profile not found")
+		return model.CloneAppState(a.state), fmt.Errorf("resolver profile not found")
 	}
 	if a.resolverSelectionLockedLocked() {
-		return a.state, fmt.Errorf("resolver profile cannot be changed while connected")
+		return model.CloneAppState(a.state), fmt.Errorf("resolver profile cannot be changed while connected")
 	}
 	a.state.SelectedResolverProfileID = id
 	if a.state.GlobalResolverProfileID != "" {
@@ -610,7 +623,7 @@ func (a *App) ReorderResolverProfiles(ids []string) (model.AppState, error) {
 		return profile.ID
 	}, "resolver profile")
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state.ResolverProfiles = reordered
 	return a.saveLocked()
@@ -624,7 +637,7 @@ func (a *App) SaveSettingsProfile(profile model.SettingsProfile) (model.AppState
 	}
 	profile = profiles.NormalizeSettingsProfile(profile)
 	if profile.ID == model.DefaultSettingsProfileID {
-		return a.state, fmt.Errorf("default settings profile cannot be edited; use the Master preset or create a new profile")
+		return model.CloneAppState(a.state), fmt.Errorf("default settings profile cannot be edited; use the Master preset or create a new profile")
 	}
 	found := false
 	for idx := range a.state.SettingsProfiles {
@@ -642,13 +655,16 @@ func (a *App) SaveSettingsProfile(profile model.SettingsProfile) (model.AppState
 	return a.saveLocked()
 }
 
-func (a *App) ImportSettingsProfileToml(rawText, suggestedName string, importType string) (model.AppState, error) {
+func (a *App) ImportSettingsProfileToml(rawText, suggestedName string, importType string, confirmUnsafe bool) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	profile, err := storm.ParseSettingsProfileTOML(rawText, suggestedName, importType)
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
+	}
+	if warnings := storm.SettingsImportWarnings(profile); len(warnings) > 0 && !confirmUnsafe {
+		return model.CloneAppState(a.state), fmt.Errorf("UNSAFE_IMPORT_CONFIRMATION_REQUIRED: %s Confirm explicitly to import anyway, or change LISTEN_IP to 127.0.0.1 (the safe default) and remove outside file paths.", strings.Join(warnings, " "))
 	}
 
 	existingIDs := make(map[string]struct{}, len(a.state.SettingsProfiles)+1)
@@ -666,7 +682,7 @@ func (a *App) DeleteSettingsProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if id == model.DefaultSettingsProfileID || id == model.MasterDNSSettingsProfileID || id == model.DefaultCottenDNSSettingsID || id == model.DefaultSoarSettingsID {
-		return a.state, fmt.Errorf("built-in setting profile cannot be deleted")
+		return model.CloneAppState(a.state), fmt.Errorf("built-in setting profile cannot be deleted")
 	}
 	a.state.SettingsProfiles = slices.DeleteFunc(a.state.SettingsProfiles, func(profile model.SettingsProfile) bool {
 		return profile.ID == id
@@ -688,10 +704,10 @@ func (a *App) SelectSettingsProfile(id string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !slices.ContainsFunc(a.state.SettingsProfiles, func(profile model.SettingsProfile) bool { return profile.ID == id }) {
-		return a.state, fmt.Errorf("setting profile not found")
+		return model.CloneAppState(a.state), fmt.Errorf("setting profile not found")
 	}
 	if a.connectionSelectionLockedLocked() {
-		return a.state, fmt.Errorf("settings profile cannot be changed while connected")
+		return model.CloneAppState(a.state), fmt.Errorf("settings profile cannot be changed while connected")
 	}
 	a.state.SelectedSettingsProfileID = id
 	for _, profile := range a.state.SettingsProfiles {
@@ -764,7 +780,7 @@ func (a *App) ReorderSettingsProfiles(ids []string) (model.AppState, error) {
 		return profile.ID
 	}, "settings profile")
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state.SettingsProfiles = reordered
 	return a.saveLocked()
@@ -800,7 +816,30 @@ func (a *App) GetResolverProfilePreview(id string, offset int, limit int) (model
 	return profiles.ReadResolverPreviewPage(profile, offset, limit)
 }
 
+// tryAcquireActivity claims the connection slot; the returned release
+// function must be called when the activity finishes starting/running.
+func (a *App) tryAcquireActivity(name string) (func(), bool) {
+	a.activityMu.Lock()
+	defer a.activityMu.Unlock()
+	if a.activity != "" {
+		return nil, false
+	}
+	a.activity = name
+	return func() {
+		a.activityMu.Lock()
+		if a.activity == name {
+			a.activity = ""
+		}
+		a.activityMu.Unlock()
+	}, true
+}
+
 func (a *App) StartConnection() (model.AppState, error) {
+	release, ok := a.tryAcquireActivity("connection")
+	if !ok {
+		return a.GetAppState(), fmt.Errorf("another connection activity is already starting")
+	}
+	defer release()
 	if a.parallelTestRunning() {
 		return a.GetAppState(), fmt.Errorf("parallel test is running")
 	}
@@ -820,7 +859,7 @@ func (a *App) startConnectionWithSettingsOptions(ctx context.Context, overrideSe
 	a.mu.Lock()
 	if a.state.Runtime.Status != model.RuntimeDisconnected && a.state.Runtime.Status != model.RuntimeFailed {
 		defer a.mu.Unlock()
-		return a.state, nil
+		return model.CloneAppState(a.state), nil
 	}
 	state := profiles.NormalizeState(a.state)
 	configState := state
@@ -989,15 +1028,15 @@ func (a *App) ImportBackup(rawText string) (model.AppState, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.state.Runtime.Status != model.RuntimeDisconnected && a.state.Runtime.Status != model.RuntimeFailed {
-		return a.state, fmt.Errorf("backup can only be restored while disconnected")
+		return model.CloneAppState(a.state), fmt.Errorf("backup can only be restored while disconnected")
 	}
 
 	next, err := a.store.ImportBackup(rawText)
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state = next
-	return a.state, nil
+	return model.CloneAppState(a.state), nil
 }
 
 func (a *App) Quit() {
@@ -1122,10 +1161,10 @@ func (a *App) saveLocked() (model.AppState, error) {
 	a.state = profiles.NormalizeStatePreservingRuntime(a.state)
 	next, err := a.store.SaveState(a.state)
 	if err != nil {
-		return a.state, err
+		return model.CloneAppState(a.state), err
 	}
 	a.state = next
-	return a.state, nil
+	return model.CloneAppState(a.state), nil
 }
 
 func (a *App) handleLog(line string) {
@@ -1324,7 +1363,26 @@ func sanitizeRuntimeLogLine(runtimeType string, line string) string {
 	if line == "" {
 		return ""
 	}
-	return line
+	return redactRuntimeLogText(line)
+}
+
+// redactRuntimeLogText strips keys, credentials and endpoints from log text
+// before it is shown or exported. This is the redaction the README promises;
+// it must stay wired into both the live log path and SaveRuntimeLogs.
+func redactRuntimeLogText(text string) string {
+	text = runtimeLogPrivateKey.ReplaceAllString(text, "[redacted-private-key]")
+	text = runtimeLogJWT.ReplaceAllString(text, "[redacted-token]")
+	text = runtimeLogBearer.ReplaceAllString(text, "Bearer [redacted]")
+	text = runtimeLogSecretField.ReplaceAllString(text, "$1=[redacted]")
+	text = runtimeLogURLPattern.ReplaceAllString(text, "[redacted-url]")
+	text = runtimeLogConfigField.ReplaceAllString(text, "$1=[redacted]")
+	text = runtimeLogIPv6Endpoint.ReplaceAllString(text, "[redacted-endpoint]")
+	text = runtimeLogIPv4Endpoint.ReplaceAllString(text, "[redacted-endpoint]")
+	text = runtimeLogDomainEndpoint.ReplaceAllString(text, "[redacted-endpoint]")
+	text = runtimeLogConnectionArrow.ReplaceAllString(text, "-> [redacted]")
+	text = runtimeLogDialDestination.ReplaceAllString(text, "to [redacted]")
+	text = runtimeLogListenDestination.ReplaceAllString(text, "listen=[redacted]")
+	return text
 }
 
 func (a *App) appendRuntimeLogLocked(runtimeType string, line string) {
@@ -1395,10 +1453,16 @@ func brandDisplayText(text string) string {
 func (a *App) currentRuntime() model.RuntimeStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.state.Runtime
+	return model.CloneRuntimeStatus(a.state.Runtime)
 }
 
 func (a *App) emit(name string, payload any) {
+	if runtimeState, ok := payload.(model.RuntimeStatus); ok {
+		payload = model.CloneRuntimeStatus(runtimeState)
+	}
+	if appState, ok := payload.(model.AppState); ok {
+		payload = model.CloneAppState(appState)
+	}
 	if a.emitHook != nil {
 		a.emitHook(name, payload)
 	}
@@ -1437,22 +1501,19 @@ func findCottenDNSSourceDir() string {
 	return findDNSSourceDir("CottenDNS")
 }
 
+// Helper/source lookup is anchored at the executable's install directory
+// only. The working directory is attacker-controlled (e.g. opening the app
+// from a downloaded folder) and must never supply executables or sources.
 func findDNSSourceDir(directoryName string) string {
-	candidates := make([]string, 0)
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(cwd, directoryName),
-			filepath.Join(cwd, "..", directoryName),
-			filepath.Join(cwd, "..", "..", directoryName),
-		)
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
 	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(dir, directoryName),
-			filepath.Join(dir, "..", directoryName),
-			filepath.Join(dir, "..", "..", directoryName),
-		)
+	dir := filepath.Dir(exe)
+	candidates := []string{
+		filepath.Join(dir, directoryName),
+		filepath.Join(dir, "..", directoryName),
+		filepath.Join(dir, "..", "..", directoryName),
 	}
 	for _, candidate := range candidates {
 		entry := filepath.Join(candidate, "cmd", "client", "main.go")
@@ -1489,17 +1550,6 @@ func findXrayCoresDir() string {
 
 func appRelativeDirs(name string) []string {
 	candidates := make([]string, 0)
-	if envDir := strings.TrimSpace(os.Getenv("WHITEDNS_CLIENTS_DIR")); envDir != "" && name == "clients" {
-		candidates = append(candidates, envDir)
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(cwd, name),
-			filepath.Join(cwd, "..", name),
-			filepath.Join(cwd, "..", "..", name),
-			filepath.Join(cwd, "desktop", name),
-		)
-	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		candidates = append(candidates,

@@ -44,24 +44,39 @@ func tunBypassPrefixes(cfg storm.LaunchConfig) ([]string, error) {
 			if parsed, _, err := net.SplitHostPort(endpoint); err == nil {
 				host = parsed
 			}
-			var prefix netip.Prefix
+			// Bypass routes are host routes only (/32, /128). A resolver
+			// CIDR is expanded address by address within the same cap; a
+			// broad range such as /16 must never send a whole network
+			// outside the TUN.
+			var hosts []netip.Addr
 			if parsed, err := netip.ParsePrefix(host); err == nil {
-				prefix = parsed.Masked()
+				parsed = parsed.Masked()
+				hostBits := parsed.Addr().BitLen() - parsed.Bits()
+				if hostBits > 8 {
+					return nil, fmt.Errorf("TUN mode cannot bypass resolver range %s: ranges wider than /%d would route too much traffic outside the tunnel; list individual resolver IPs", parsed, parsed.Addr().BitLen()-8)
+				}
+				addr := parsed.Addr()
+				for i := 0; i < 1<<hostBits; i++ {
+					hosts = append(hosts, addr)
+					addr = addr.Next()
+				}
 			} else if addr, err := netip.ParseAddr(host); err == nil {
-				prefix = netip.PrefixFrom(addr, addr.BitLen())
+				hosts = []netip.Addr{addr}
 			} else {
 				return nil, fmt.Errorf("invalid TUN resolver address: %s", endpoint)
 			}
-			if prefix.Addr().IsLoopback() || prefix.Addr().IsUnspecified() {
-				return nil, fmt.Errorf("TUN mode requires upstream resolver IPs, not a local DNS forwarder")
-			}
-			value := prefix.String()
-			if !seen[value] {
-				seen[value] = true
-				prefixes = append(prefixes, value)
-			}
-			if len(prefixes) > 256 {
-				return nil, fmt.Errorf("TUN mode supports up to 256 resolver addresses or ranges; choose a smaller resolver list or use VPN mode")
+			for _, addr := range hosts {
+				if addr.IsLoopback() || addr.IsUnspecified() {
+					return nil, fmt.Errorf("TUN mode requires upstream resolver IPs, not a local DNS forwarder")
+				}
+				value := netip.PrefixFrom(addr, addr.BitLen()).String()
+				if !seen[value] {
+					seen[value] = true
+					prefixes = append(prefixes, value)
+				}
+				if len(prefixes) > 256 {
+					return nil, fmt.Errorf("TUN mode supports up to 256 resolver addresses; choose a smaller resolver list or use VPN mode")
+				}
 			}
 		}
 	}

@@ -1500,3 +1500,45 @@ func TestEmitScannerResolversFromTokenLargePrefix(t *testing.T) {
 		t.Fatal("emit /8 should exceed 15M budget")
 	}
 }
+
+func TestCSVSafeCellNeutralizesFormulaInjection(t *testing.T) {
+	for _, in := range []string{"=cmd", "+cmd", "-cmd", "@cmd", "  =cmd", "\t+cmd"} {
+		if got := csvSafeCell(in); !strings.HasPrefix(got, "'") {
+			t.Fatalf("csvSafeCell(%q) = %q, want apostrophe prefix", in, got)
+		}
+	}
+	if got := csvSafeCell("example.com"); got != "example.com" {
+		t.Fatalf("safe cell altered: %q", got)
+	}
+}
+
+func TestDrainScannerOutputSurvivesOversizedLine(t *testing.T) {
+	big := strings.Repeat("x", 2*1024*1024)
+	var lines []string
+	drainScannerOutput(strings.NewReader(big+"\nafter\n"), 1024*1024, func(line string) {
+		lines = append(lines, line)
+	})
+	if len(lines) != 2 || len(lines[0]) != 1024*1024 || lines[1] != "after" {
+		t.Fatalf("unexpected drained lines: %d", len(lines))
+	}
+}
+
+func TestDefaultValidatorRangeCSVIsEmbeddedOnly(t *testing.T) {
+	dir := t.TempDir()
+	planted := filepath.Join(dir, defaultValidatorRangeCSVName)
+	if err := os.WriteFile(planted, []byte("9.9.9.0/24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	original, _ := os.Getwd()
+	defer os.Chdir(original)
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readDefaultValidatorRangeCSV()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "9.9.9.0/24") {
+		t.Fatal("planted CWD filtered_ipv4.csv was used")
+	}
+}

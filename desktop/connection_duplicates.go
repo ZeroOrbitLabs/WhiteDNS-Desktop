@@ -110,7 +110,7 @@ func (a *App) RemoveDuplicateConnectionProfiles() (model.ConnectionDeduplication
 		next.ConnectionProfiles = append(next.ConnectionProfiles, profile)
 	}
 	if removed == 0 {
-		return model.ConnectionDeduplicationResult{State: a.state}, nil
+		return model.ConnectionDeduplicationResult{State: model.CloneAppState(a.state)}, nil
 	}
 	// Keep any managed resolver still referenced by a remaining profile or selection.
 	for _, profile := range next.ConnectionProfiles {
@@ -123,7 +123,7 @@ func (a *App) RemoveDuplicateConnectionProfiles() (model.ConnectionDeduplication
 			next.ResolverProfiles = append(next.ResolverProfiles, profile)
 		}
 	}
-	previous := a.state
+	previous := model.CloneAppState(a.state)
 	a.state = next
 	saved, err := a.saveLocked()
 	if err != nil {

@@ -41,7 +41,7 @@ LINUX_PACKAGE_FORMATS ?= deb,rpm
 LINUX_ASSET_SUFFIX ?= linux-$(LINUX_CLIENT_ARCH)$(if $(filter 4.1,$(LINUX_WEBKIT)),-webkit41,)
 LINUX_PACKAGE_OUTPUT_DIR ?= build/releases
 LINUX_DOCKER ?= docker
-LINUX_DOCKER_IMAGE ?= golang:1.25-bookworm
+LINUX_DOCKER_IMAGE ?= golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
 LINUX_NODE_MAJOR ?= 24
 ifeq ($(UPX),1)
 WAILS_OPTIONAL_UPX_FLAGS := -upx -upxflags "$(UPX_FLAGS)"
@@ -109,10 +109,10 @@ help:
 		'  make xray-core-all    Cache macOS, Windows, and Linux Xray cores' \
 		'  make clean            Remove build output and helper binaries'
 
-deps: frontend-deps tidy
+deps: frontend-deps
 
 frontend-deps:
-	npm install --prefix frontend
+	npm ci --prefix frontend
 
 tidy:
 	go mod tidy
@@ -630,10 +630,11 @@ xray-core-target:
 	if [ "$(TARGET_GOOS)" = "windows" ]; then core="$$core.exe"; fi; \
 	mkdir -p "$(XRAY_CACHE_DIR)"; \
 	cache_ready=1; \
-	for asset in "$$core" geoip.dat geosite.dat; do \
+	for asset in "$$core" geoip.dat geosite.dat .xray-archive.sha256; do \
 		if [ ! -f "$(XRAY_CACHE_DIR)/$$asset" ]; then cache_ready=0; fi; \
 	done; \
 	if [ "$(TARGET_GOOS)" = "windows" ] && [ ! -f "$(XRAY_CACHE_DIR)/wintun.dll" ]; then cache_ready=0; fi; \
+	if [ "$$cache_ready" = "1" ] && ! grep -q "Xray-" "$(XRAY_CACHE_DIR)/.xray-archive.sha256"; then cache_ready=0; fi; \
 	if [ "$$cache_ready" = "1" ]; then \
 		printf 'Using cached Xray core %s\n' "$(XRAY_CACHE_DIR)/$$core"; \
 	elif [ -f "cores/$$core" ]; then \

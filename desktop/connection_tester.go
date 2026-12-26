@@ -29,6 +29,11 @@ func (a *App) TestConnectionProfile(profile model.ConnectionProfile, trustedReso
 		result.Message = "Encryption key is required"
 		return result, nil
 	}
+	release, ok := a.tryAcquireActivity("connection-test")
+	if !ok {
+		return result, fmt.Errorf("another connection activity is already starting")
+	}
+	defer release()
 	if a.parallelTestRunning() {
 		return result, fmt.Errorf("parallel test is running")
 	}

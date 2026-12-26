@@ -256,7 +256,7 @@ func renderStormDNSClientTOML(connection model.ConnectionProfile, settings model
 		key := strings.TrimSpace(connection.EncryptionKey)
 		method := connection.EncryptionMethod
 		if method < 0 || method > 5 {
-			method = 1
+			method = 5
 		}
 		linef("DOMAINS = [%s]", renderConnectionDomains(domains))
 		linef("DATA_ENCRYPTION_METHOD = %d", method)
@@ -314,7 +314,7 @@ func renderStormDNSClientTOML(connection model.ConnectionProfile, settings model
 	linef("STATS_REPORT_INTERVAL_SECONDS = 1.0")
 	linef("PING_WATCHDOG_TIMEOUT_SECONDS = %d", settings.PingWatchdogSeconds)
 	linef("LOG_LEVEL = \"%s\"", escape(settings.LogLevel))
-	linef("LOG_TO_FILE = true")
+	linef("LOG_TO_FILE = %t", settings.LogToFile)
 	linef("LOG_DIR = \"logs\"")
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -333,7 +333,7 @@ func renderMasterDNSClientTOML(connection model.ConnectionProfile, settings mode
 		key := strings.TrimSpace(connection.EncryptionKey)
 		method := connection.EncryptionMethod
 		if method < 0 || method > 5 {
-			method = 1
+			method = 5
 		}
 		linef("DOMAINS = [%s]", renderConnectionDomains(domains))
 		linef("DATA_ENCRYPTION_METHOD = %d", method)
@@ -429,8 +429,37 @@ func renderMasterDNSClientTOML(connection model.ConnectionProfile, settings mode
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// escape renders a TOML basic-string body: backslash, quote, and every
+// control character (newline, tab, CR, NUL, DEL, ...) are escaped so a
+// hostile profile value can neither break nor inject into the config.
 func escape(value string) string {
-	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 func renderConnectionDomains(domains []string) string {

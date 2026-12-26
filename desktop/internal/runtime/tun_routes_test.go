@@ -14,8 +14,8 @@ import (
 )
 
 func TestTunBypassIncludesEveryResolverFamilyAndPort(t *testing.T) {
-	cfg := storm.LaunchConfig{Resolvers: "1.1.1.1\n1.1.1.1:5353\n[2606:4700:4700::1111]:5353\n8.8.8.0/24:5353"}
-	want := []string{"1.1.1.1/32", "2606:4700:4700::1111/128", "8.8.8.0/24"}
+	cfg := storm.LaunchConfig{Resolvers: "1.1.1.1\n1.1.1.1:5353\n[2606:4700:4700::1111]:5353\n8.8.8.0/30:5353"}
+	want := []string{"1.1.1.1/32", "2606:4700:4700::1111/128", "8.8.8.0/32", "8.8.8.1/32", "8.8.8.2/32", "8.8.8.3/32"}
 	got, err := tunBypassPrefixes(cfg)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v: %v", got, err)
@@ -28,7 +28,7 @@ func TestTunBypassIncludesEveryResolverFamilyAndPort(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("file-backed: %v: %v", got, err)
 	}
-	for _, text := range []string{"", "127.0.0.1", "::1"} {
+	for _, text := range []string{"", "127.0.0.1", "::1", "8.8.0.0/16", "2001:db8::/64"} {
 		if _, err := tunBypassPrefixes(storm.LaunchConfig{Resolvers: text}); err == nil {
 			t.Fatalf("accepted %q", text)
 		}

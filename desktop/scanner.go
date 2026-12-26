@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -867,43 +865,15 @@ func normalizeValidatorOptions(options model.ValidatorOptions) model.ValidatorOp
 	return options
 }
 
+// Only the embedded range list is used. A filtered_ipv4.csv planted in the
+// working directory (or next to the executable) must not silently replace
+// the bundled data.
 func readDefaultValidatorRangeCSV() ([]byte, error) {
-	for _, candidate := range defaultValidatorRangeCandidates() {
-		raw, err := os.ReadFile(candidate)
-		if err == nil {
-			return raw, nil
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
 	raw, err := defaultIPv4RangeAssets.ReadFile(defaultValidatorRangeCSVName)
-	if err == nil {
-		return raw, nil
+	if err != nil {
+		return nil, fmt.Errorf("%s is unavailable", defaultValidatorRangeCSVName)
 	}
-	return nil, fmt.Errorf("%s is unavailable", defaultValidatorRangeCSVName)
-}
-
-func defaultValidatorRangeCandidates() []string {
-	candidates := make([]string, 0)
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(cwd, defaultValidatorRangeCSVName),
-			filepath.Join(cwd, "desktop", defaultValidatorRangeCSVName),
-			filepath.Join(cwd, "..", defaultValidatorRangeCSVName),
-			filepath.Join(cwd, "..", "desktop", defaultValidatorRangeCSVName),
-		)
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(dir, defaultValidatorRangeCSVName),
-			filepath.Join(dir, "Resources", defaultValidatorRangeCSVName),
-			filepath.Join(dir, "..", "Resources", defaultValidatorRangeCSVName),
-			filepath.Join(dir, "..", "..", "Resources", defaultValidatorRangeCSVName),
-		)
-	}
-	return candidates
+	return raw, nil
 }
 
 func parseValidatorRangeOptions(raw []byte) ([]model.ValidatorRangeOption, error) {

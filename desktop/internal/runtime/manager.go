@@ -3,6 +3,9 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +59,9 @@ type Options struct {
 	SystemProxyPlatform      string
 	SystemProxyRunner        SystemProxyCommandRunner
 	SystemProxyVerifyTimeout time.Duration
+	// TunnelProbe, when set, replaces the built-in through-tunnel probe
+	// (tests). It must return nil only after real traffic crossed the tunnel.
+	TunnelProbe func(ctx context.Context, socksAddress, user, password string) error
 }
 
 type Manager struct {
@@ -220,9 +226,10 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 	if strings.TrimSpace(cfg.CoreConfig) == "" {
 		return errors.New("xray config is required")
 	}
-	if err := os.MkdirAll(m.options.RuntimeDir, 0o755); err != nil {
+	if err := os.MkdirAll(m.options.RuntimeDir, 0o700); err != nil {
 		return err
 	}
+	pruneRuntimeLogs(filepath.Join(m.options.RuntimeDir, "logs"))
 	m.debugLogf(debugLogs,
 		"Debug Desktop MasterDNS start requested: log_level=%s startup_mode=%s full_initial_mtu_scan=%t resolver_lines=%d resolver_path_set=%t listen=%s:%d public=%s:%d mtu_up=%d..%d mtu_down=%d..%d dup=%d/%d strategy=%d workers=%d/%d rx_channel=%d startup_loss=%t/%d/%d/%d recheck=%t/%d",
 		masterSettings.LogLevel,
@@ -344,7 +351,7 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 		return err
 	}
 	masterPIDFile := filepath.Join(m.options.RuntimeDir, ".wd-"+launchID+".masterdns.pid")
-	if err := writePIDFile(masterPIDFile, cmd.Process.Pid); err != nil {
+	if err := writePIDFile(masterPIDFile, cmd.Process.Pid, binaryPath); err != nil {
 		m.log(fmt.Sprintf("Runtime cleanup warning: failed to write MasterDNS pid file: %v", err))
 	}
 	m.debugLogf(debugLogs, "Debug Desktop MasterDNS process started: pid=%d pid_file=%s", cmd.Process.Pid, masterPIDFile)
@@ -376,23 +383,24 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 	go m.drainOutput(active, stdout)
 	go m.waitForExit(active)
 
-	if err := m.waitForPort(ctx, masterSettings.ListenIP, masterSettings.ListenPort, active); err != nil {
+	if err := m.waitForListener(ctx, masterSettings.ListenIP, masterSettings.ListenPort, active, probeSOCKS5Listener); err != nil {
 		_ = m.stopActive()
 		return stormDNSReadinessError(err)
 	}
 	m.debugLogf(debugLogs, "Debug Desktop MasterDNS local port is ready: %s:%d", masterSettings.ListenIP, masterSettings.ListenPort)
-	if engine == model.ImportTypeCottenDNS {
-		if err := m.waitForTunnelReady(ctx, active); err != nil {
-			_ = m.stopActive()
-			return err
-		}
+	// Connected must mean the tunnel carries traffic, for every engine.
+	// A listening local SOCKS port alone proves nothing about the far end.
+	m.state(model.RuntimeConnecting, "Verifying tunnel connection")
+	if err := m.verifyTunnel(ctx, cfg, masterSettings, active); err != nil {
+		_ = m.stopActive()
+		return err
 	}
 	if err := m.startXray(ctx, cfg, active); err != nil {
 		_ = m.stopActive()
 		return err
 	}
 	proxyCtx, proxyCancel := context.WithTimeout(ctx, m.options.StartTimeout)
-	err = m.waitForPort(proxyCtx, publicListenIP, publicListenPort, active)
+	err = m.waitForListener(proxyCtx, publicListenIP, publicListenPort, active, publicProxyIdentityProbe(cfg.CoreProtocol))
 	proxyCancel()
 	if err != nil {
 		_ = m.stopActive()
@@ -574,24 +582,21 @@ func (m *Manager) resolveBinaryForEngine(ctx context.Context, engine string) (st
 	}
 
 	name := helperPlatformNameForEngine(engine)
+	// Embedded helpers are hash-verified against the bytes in this binary
+	// and always win over anything found on disk. On-disk helpers are only
+	// accepted from managed install/config directories, under exact known
+	// names, and must match a .sha256 sidecar when one is present. The
+	// current working directory, its parents and PATH are never searched:
+	// a planted helper there must not be executed.
+	if candidate, ok := m.extractEmbeddedClientForEngine(name, engine); ok {
+		return candidate, nil
+	}
 	checkedDirs := make([]string, 0)
 	for _, dir := range m.clientSearchDirs() {
 		checkedDirs = appendUnique(checkedDirs, dir)
 		if candidate, ok := findClientBinaryInDirForEngine(dir, engine); ok {
 			return candidate, nil
 		}
-	}
-	for _, base := range candidateBases() {
-		for _, dirName := range []string{"clients", "bin"} {
-			dir := filepath.Join(base, dirName)
-			checkedDirs = appendUnique(checkedDirs, dir)
-			if candidate, ok := findClientBinaryInDirForEngine(dir, engine); ok {
-				return candidate, nil
-			}
-		}
-	}
-	if candidate, ok := m.extractEmbeddedClientForEngine(name, engine); ok {
-		return candidate, nil
 	}
 
 	if sourceDir == "" {
@@ -603,10 +608,10 @@ func (m *Manager) resolveBinaryForEngine(ctx context.Context, engine string) (st
 		)
 	}
 	out := filepath.Join(m.options.RuntimeDir, "helper", name)
-	if isExecutableFile(out) {
+	if isExecutableFile(out) && verifyHashSidecar(out) {
 		return out, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 		return "", err
 	}
 
@@ -624,22 +629,19 @@ func (m *Manager) resolveBinaryForEngine(ctx context.Context, engine string) (st
 	if err != nil {
 		return "", fmt.Errorf("failed to build MasterDNS helper: %w: %s", err, strings.TrimSpace(string(output)))
 	}
+	if err := writeHashSidecar(out); err != nil {
+		return "", err
+	}
 	return out, nil
 }
 
 func (m *Manager) clientSearchDirs() []string {
-	dirs := make([]string, 0)
-	if envDir := strings.TrimSpace(os.Getenv("WHITEDNS_CLIENTS_DIR")); envDir != "" {
-		dirs = append(dirs, envDir)
+	dirs := make([]string, 0, 2)
+	if strings.TrimSpace(m.options.ClientsDir) != "" {
+		dirs = append(dirs, m.options.ClientsDir)
 	}
-	if strings.TrimSpace(m.options.ClientsDir) == "" {
-		if m.options.RuntimeDir != "" {
-			dirs = append(dirs, filepath.Join(filepath.Dir(m.options.RuntimeDir), "clients"))
-		}
-		return dirs
-	}
-	dirs = append(dirs, m.options.ClientsDir)
 	if m.options.RuntimeDir != "" {
+		// <configDir>/clients, next to the managed runtime directory.
 		dirs = append(dirs, filepath.Join(filepath.Dir(m.options.RuntimeDir), "clients"))
 	}
 	return dirs
@@ -659,15 +661,10 @@ func (m *Manager) extractEmbeddedClientForEngine(name string, engine string) (st
 			continue
 		}
 		out := filepath.Join(m.options.RuntimeDir, "helper", name)
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		if err := writeVerifiedHelper(out, raw); err != nil {
 			return "", false
 		}
-		if err := os.WriteFile(out, raw, 0o755); err != nil {
-			return "", false
-		}
-		if isExecutableFile(out) {
-			return out, true
-		}
+		return out, true
 	}
 	return "", false
 }
@@ -682,10 +679,7 @@ func (m *Manager) extractEmbeddedXray(name string) (string, bool) {
 			continue
 		}
 		out := filepath.Join(m.options.RuntimeDir, "helper", name)
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-			return "", false
-		}
-		if err := os.WriteFile(out, raw, 0o755); err != nil {
+		if err := writeVerifiedHelper(out, raw); err != nil {
 			return "", false
 		}
 		for _, assetName := range []string{"geoip.dat", "geosite.dat"} {
@@ -697,14 +691,104 @@ func (m *Manager) extractEmbeddedXray(name string) (string, bool) {
 		if goruntime.GOOS == "windows" {
 			assetRaw, err := fs.ReadFile(m.options.EmbeddedCoresFS, filepath.ToSlash(filepath.Join("cores", "wintun.dll")))
 			if err == nil && len(assetRaw) > 0 {
-				_ = os.WriteFile(filepath.Join(filepath.Dir(out), "wintun.dll"), assetRaw, 0o755)
+				_ = writeVerifiedHelper(filepath.Join(filepath.Dir(out), "wintun.dll"), assetRaw)
 			}
 		}
-		if isExecutableFile(out) {
-			return out, true
-		}
+		return out, true
 	}
 	return "", false
+}
+
+// writeVerifiedHelper installs embedded bytes atomically and proves the file
+// on disk hashes to exactly those bytes before it may be executed. The file
+// is created by us, so setting its mode here is not a blind chmod of an
+// unknown file.
+func writeVerifiedHelper(out string, raw []byte) error {
+	dir := filepath.Dir(out)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".helper-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o700); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, out); err != nil {
+		return err
+	}
+	want := sha256.Sum256(raw)
+	got, err := fileSHA256(out)
+	if err != nil {
+		return err
+	}
+	if got != hex.EncodeToString(want[:]) {
+		_ = os.Remove(out)
+		return fmt.Errorf("helper %s failed hash verification", out)
+	}
+	if !isExecutableFile(out) {
+		return fmt.Errorf("helper %s is not executable", out)
+	}
+	return nil
+}
+
+func fileSHA256(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func writeHashSidecar(path string) error {
+	sum, err := fileSHA256(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".sha256", []byte(sum+"\n"), 0o600)
+}
+
+// verifyHashSidecar reports whether path matches its recorded hash. A
+// missing or unreadable sidecar means "unverified", never "trusted".
+func verifyHashSidecar(path string) bool {
+	raw, err := os.ReadFile(path + ".sha256")
+	if err != nil {
+		return false
+	}
+	want := strings.ToLower(strings.TrimSpace(string(raw)))
+	if len(want) != 64 {
+		return false
+	}
+	got, err := fileSHA256(path)
+	return err == nil && got == want
+}
+
+// managedHelperAccepted: exact-name helper in a managed directory. If a
+// hash sidecar exists it must match; a mismatching sidecar rejects the file.
+func managedHelperAccepted(path string) bool {
+	if !isExecutableFile(path) {
+		return false
+	}
+	if _, err := os.Stat(path + ".sha256"); err == nil {
+		return verifyHashSidecar(path)
+	}
+	return true
 }
 
 func (m *Manager) startXray(ctx context.Context, cfg storm.LaunchConfig, active *activeProcess) error {
@@ -753,7 +837,7 @@ func (m *Manager) startXray(ctx context.Context, cfg storm.LaunchConfig, active 
 		return fmt.Errorf("failed to start local proxy: %w", err)
 	}
 	pidFile := filepath.Join(m.options.RuntimeDir, ".wd-"+active.id+".xray.pid")
-	if err := writePIDFile(pidFile, cmd.Process.Pid); err != nil {
+	if err := writePIDFile(pidFile, cmd.Process.Pid, binaryPath); err != nil {
 		m.log(fmt.Sprintf("Runtime cleanup warning: failed to write xray pid file: %v", err))
 	}
 	m.debugLogf(active.debugLogs, "Debug Desktop xray process started: pid=%d pid_file=%s", cmd.Process.Pid, pidFile)
@@ -800,13 +884,11 @@ func (m *Manager) resolveXrayBinary(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("xray core not found: %s", envPath)
 	}
-	if envPath := strings.TrimSpace(os.Getenv("XRAY_BIN")); envPath != "" {
-		if isExecutableFile(envPath) {
-			return envPath, nil
-		}
-		return "", fmt.Errorf("xray core not found: %s", envPath)
+	// Embedded first (hash-verified), then managed directories only.
+	// PATH and the working directory are never searched for executables.
+	if candidate, ok := m.extractEmbeddedXray(xrayPlatformName()); ok {
+		return candidate, nil
 	}
-
 	checkedDirs := make([]string, 0)
 	for _, dir := range m.xraySearchDirs() {
 		checkedDirs = appendUnique(checkedDirs, dir)
@@ -814,24 +896,15 @@ func (m *Manager) resolveXrayBinary(ctx context.Context) (string, error) {
 			return candidate, nil
 		}
 	}
-	if candidate, ok := m.extractEmbeddedXray(xrayPlatformName()); ok {
-		return candidate, nil
-	}
-	if path, err := exec.LookPath("xray"); err == nil && isExecutableFile(path) {
-		return path, nil
-	}
 	return "", fmt.Errorf(
-		"xray core not found; install xray or place %s in a cores/ folder. Checked: %s",
+		"xray core not found; place %s in a cores/ folder next to the app. Checked: %s",
 		xrayPlatformName(),
 		strings.Join(checkedDirs, ", "),
 	)
 }
 
 func (m *Manager) xraySearchDirs() []string {
-	dirs := make([]string, 0)
-	if envDir := strings.TrimSpace(os.Getenv("WHITEDNS_XRAY_DIR")); envDir != "" {
-		dirs = append(dirs, envDir)
-	}
+	dirs := make([]string, 0, 3)
 	if strings.TrimSpace(m.options.XrayCoresDir) != "" {
 		dirs = append(dirs, m.options.XrayCoresDir)
 	}
@@ -840,9 +913,6 @@ func (m *Manager) xraySearchDirs() []string {
 	}
 	if m.options.RuntimeDir != "" {
 		dirs = append(dirs, filepath.Join(filepath.Dir(m.options.RuntimeDir), "cores"))
-	}
-	for _, base := range candidateBases() {
-		dirs = append(dirs, filepath.Join(base, "cores"), filepath.Join(base, "bin"))
 	}
 	return dirs
 }
@@ -883,7 +953,54 @@ func hasXrayGeodata(dir string) bool {
 	return true
 }
 
+// listenerIdentityProbe speaks just enough of the expected protocol to prove
+// the listener is ours, not an unrelated process that grabbed the port.
+type listenerIdentityProbe func(conn net.Conn) error
+
+func probeSOCKS5Listener(conn net.Conn) error {
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write([]byte{0x05, 0x02, 0x00, 0x02}); err != nil {
+		return err
+	}
+	var reply [2]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return err
+	}
+	if reply[0] != 0x05 || (reply[1] != 0x00 && reply[1] != 0x02) {
+		return fmt.Errorf("listener is not a SOCKS5 proxy (reply %v)", reply)
+	}
+	return nil
+}
+
+func probeHTTPProxyListener(conn net.Conn) error {
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, "GET http://whitedns.invalid/ HTTP/1.1\r\nHost: whitedns.invalid\r\nConnection: close\r\n\r\n"); err != nil {
+		return err
+	}
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(line, "HTTP/") {
+		return fmt.Errorf("listener is not an HTTP proxy (reply %q)", strings.TrimSpace(line))
+	}
+	return nil
+}
+
+func publicProxyIdentityProbe(protocol string) listenerIdentityProbe {
+	if strings.EqualFold(strings.TrimSpace(protocol), "http") {
+		return probeHTTPProxyListener
+	}
+	// socks and mixed inbounds both answer a SOCKS5 greeting.
+	return probeSOCKS5Listener
+}
+
 func (m *Manager) waitForPort(ctx context.Context, host string, port int, active *activeProcess) error {
+	return m.waitForListener(ctx, host, port, active, nil)
+}
+
+func (m *Manager) waitForListener(ctx context.Context, host string, port int, active *activeProcess, probe listenerIdentityProbe) error {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
@@ -907,9 +1024,15 @@ func (m *Manager) waitForPort(ctx context.Context, host string, port int, active
 			}
 			conn, err := net.DialTimeout("tcp", address, 250*time.Millisecond)
 			if err == nil {
+				if probe != nil {
+					err = probe(conn)
+				}
 				_ = conn.Close()
-				m.debugLogf(active.debugLogs, "Debug Desktop local port opened: address=%s", address)
-				return nil
+				if err == nil {
+					m.debugLogf(active.debugLogs, "Debug Desktop local port opened: address=%s", address)
+					return nil
+				}
+				m.debugLogf(active.debugLogs, "Debug Desktop listener identity check failed at %s: %v", address, err)
 			}
 			if m.startupReadinessFailed(active) {
 				return fmt.Errorf("proxy port did not open at %s", address)
@@ -919,6 +1042,209 @@ func (m *Manager) waitForPort(ctx context.Context, host string, port int, active
 			}
 		}
 	}
+}
+
+// verifyTunnel blocks until real traffic crosses the tunnel (an HTTPS
+// generate_204 through the engine SOCKS inbound) or the engine itself
+// reports a verified tunnel-ready progress event. Until then the UI stays
+// in Connecting for MasterDNS/StormDNS/Soar exactly as for CottenDNS.
+func (m *Manager) verifyTunnel(ctx context.Context, cfg storm.LaunchConfig, settings model.SettingsProfile, active *activeProcess) error {
+	engine := normalizeDNSEngine(cfg.Engine)
+	if engine == model.ImportTypeCottenDNS && active.cottenMaxStartup {
+		// CottenMax verification can legitimately take longer than the
+		// generic deadline; keep its existing unbounded wait.
+		return m.waitForTunnelReady(ctx, active)
+	}
+	host := settings.ListenIP
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	address := net.JoinHostPort(host, fmt.Sprintf("%d", settings.ListenPort))
+	user, password := "", ""
+	if settings.SOCKS5Authentication {
+		user, password = settings.SOCKSUsername, settings.SOCKSPassword
+	}
+	probe := m.options.TunnelProbe
+	if probe == nil {
+		probe = probeTunnelThroughSOCKS
+	}
+	deadline := time.Now().Add(m.options.StartTimeout)
+	probeDone := make(chan error, 1)
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	defer cancelProbe()
+	go func() {
+		for {
+			attemptCtx, cancel := context.WithTimeout(probeCtx, 12*time.Second)
+			err := probe(attemptCtx, address, user, password)
+			cancel()
+			if err == nil {
+				probeDone <- nil
+				return
+			}
+			if probeCtx.Err() != nil {
+				probeDone <- probeCtx.Err()
+				return
+			}
+			select {
+			case <-probeCtx.Done():
+				probeDone <- probeCtx.Err()
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	// Only CottenDNS's connected progress is a verified tunnel-ready signal.
+	// MasterDNS/Soar must prove the tunnel with real probe traffic.
+	var engineReady <-chan struct{}
+	if engine == model.ImportTypeCottenDNS {
+		engineReady = active.tunnelReady
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-active.done:
+		if _, stopping := m.readinessProcessState(active); stopping {
+			return context.Canceled
+		}
+		return fmt.Errorf("%s stopped before the tunnel was verified", dnsEngineDisplayName(engine))
+	case <-engineReady:
+		return nil
+	case err := <-probeDone:
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	case <-timer.C:
+		return fmt.Errorf("%s opened its local proxy but did not verify a tunnel connection; check the domain, key, encryption method and resolvers", dnsEngineDisplayName(engine))
+	}
+}
+
+var tunnelProbeTargets = []string{"www.google.com", "cp.cloudflare.com"}
+
+// probeTunnelThroughSOCKS performs a real SOCKS5 CONNECT through the engine
+// inbound, a TLS handshake with certificate verification, and an HTTPS
+// generate_204 request. Any step failing means the tunnel is not proven.
+func probeTunnelThroughSOCKS(ctx context.Context, socksAddress, user, password string) error {
+	var lastErr error
+	for _, target := range tunnelProbeTargets {
+		if err := probeTunnelTarget(ctx, socksAddress, user, password, target); err != nil {
+			lastErr = err
+			continue
+		}
+		return nil
+	}
+	return lastErr
+}
+
+func probeTunnelTarget(ctx context.Context, socksAddress, user, password, target string) error {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", socksAddress)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
+	}
+	if err := socks5Connect(conn, user, password, target, 443); err != nil {
+		return err
+	}
+	tlsConn := tls.Client(conn, &tls.Config{ServerName: target, MinVersion: tls.VersionTLS12})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(tlsConn, "GET /generate_204 HTTP/1.1\r\nHost: %s\r\nUser-Agent: WhiteDNS-Desktop\r\nConnection: close\r\n\r\n", target); err != nil {
+		return err
+	}
+	reader := bufio.NewReader(tlsConn)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(line, " 204") {
+		return fmt.Errorf("tunnel probe target %s returned %q", target, strings.TrimSpace(line))
+	}
+	return nil
+}
+
+func socks5Connect(conn net.Conn, user, password, host string, port int) error {
+	methods := []byte{0x00}
+	if user != "" {
+		methods = []byte{0x00, 0x02}
+	}
+	if _, err := conn.Write(append([]byte{0x05, byte(len(methods))}, methods...)); err != nil {
+		return err
+	}
+	var greeting [2]byte
+	if _, err := io.ReadFull(conn, greeting[:]); err != nil {
+		return err
+	}
+	if greeting[0] != 0x05 {
+		return fmt.Errorf("not a SOCKS5 proxy")
+	}
+	switch greeting[1] {
+	case 0x00:
+	case 0x02:
+		if user == "" {
+			return fmt.Errorf("SOCKS5 proxy requires authentication")
+		}
+		if len(user) > 255 || len(password) > 255 {
+			return fmt.Errorf("SOCKS5 credentials too long")
+		}
+		auth := append([]byte{0x01, byte(len(user))}, user...)
+		auth = append(auth, byte(len(password)))
+		auth = append(auth, password...)
+		if _, err := conn.Write(auth); err != nil {
+			return err
+		}
+		var authReply [2]byte
+		if _, err := io.ReadFull(conn, authReply[:]); err != nil {
+			return err
+		}
+		if authReply[1] != 0x00 {
+			return fmt.Errorf("SOCKS5 authentication failed")
+		}
+	default:
+		return fmt.Errorf("SOCKS5 proxy rejected authentication methods")
+	}
+	if len(host) > 255 {
+		return fmt.Errorf("probe host too long")
+	}
+	request := append([]byte{0x05, 0x01, 0x00, 0x03, byte(len(host))}, host...)
+	request = append(request, byte(port>>8), byte(port))
+	if _, err := conn.Write(request); err != nil {
+		return err
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return err
+	}
+	if header[0] != 0x05 || header[1] != 0x00 {
+		return fmt.Errorf("SOCKS5 CONNECT failed with reply %d", header[1])
+	}
+	var boundLen int
+	switch header[3] {
+	case 0x01:
+		boundLen = 4
+	case 0x03:
+		var length [1]byte
+		if _, err := io.ReadFull(conn, length[:]); err != nil {
+			return err
+		}
+		boundLen = int(length[0])
+	case 0x04:
+		boundLen = 16
+	default:
+		return fmt.Errorf("SOCKS5 CONNECT returned unknown address type %d", header[3])
+	}
+	if _, err := io.CopyN(io.Discard, conn, int64(boundLen+2)); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) startupReadinessFailed(active *activeProcess) bool {
@@ -1792,61 +2118,30 @@ func (m *Manager) runtimeError(message string) {
 }
 
 func isExecutableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	// Lstat: a symlinked helper is not trusted, even in a managed dir.
+	info, err := os.Lstat(path)
+	if err != nil || info.IsDir() || !info.Mode().IsRegular() {
 		return false
 	}
 	if goruntime.GOOS == "windows" {
-		return true
+		return strings.EqualFold(filepath.Ext(path), ".exe") || strings.EqualFold(filepath.Ext(path), ".dll")
 	}
-	if info.Mode()&0o111 != 0 {
-		return true
-	}
-	_ = os.Chmod(path, info.Mode()|0o755)
-	info, err = os.Stat(path)
-	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+	// Never chmod an unknown file into executability.
+	return info.Mode()&0o111 != 0
 }
 
 func findClientBinaryInDir(dir string) (string, bool) {
 	return findClientBinaryInDirForEngine(dir, model.ImportTypeMasterDNS)
 }
 
+// Exact known names only: substring matches would execute lookalike files.
 func findClientBinaryInDirForEngine(dir string, engine string) (string, bool) {
 	if strings.TrimSpace(dir) == "" {
 		return "", false
 	}
 	for _, name := range helperNameCandidatesForEngine(engine) {
 		candidate := filepath.Join(dir, name)
-		if isExecutableFile(candidate) {
-			return candidate, true
-		}
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", false
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		lower := strings.ToLower(entry.Name())
-		if !strings.Contains(lower, "client") {
-			continue
-		}
-		if normalizeDNSEngine(engine) == model.ImportTypeCottenDNS {
-			if !strings.Contains(lower, "cottendns") {
-				continue
-			}
-		} else if normalizeDNSEngine(engine) == model.ImportTypeSoar {
-			if !strings.Contains(lower, "soar") {
-				continue
-			}
-		} else if !strings.Contains(lower, "masterdns") && !strings.Contains(lower, "masterdnsvpn") {
-			continue
-		}
-		candidate := filepath.Join(dir, entry.Name())
-		if isExecutableFile(candidate) {
+		if managedHelperAccepted(candidate) {
 			return candidate, true
 		}
 	}
@@ -1859,24 +2154,7 @@ func findXrayBinaryInDir(dir string) (string, bool) {
 	}
 	for _, name := range xrayNameCandidates() {
 		candidate := filepath.Join(dir, name)
-		if isExecutableFile(candidate) {
-			return candidate, true
-		}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", false
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		lower := strings.ToLower(entry.Name())
-		if !strings.Contains(lower, "xray") {
-			continue
-		}
-		candidate := filepath.Join(dir, entry.Name())
-		if isExecutableFile(candidate) {
+		if managedHelperAccepted(candidate) {
 			return candidate, true
 		}
 	}
@@ -2000,43 +2278,6 @@ func appendUnique(values []string, value string) []string {
 	return append(values, value)
 }
 
-func candidateBases() []string {
-	var bases []string
-	if cwd, err := os.Getwd(); err == nil {
-		bases = appendBaseCandidates(bases, cwd)
-		if filepath.Base(cwd) != "desktop" {
-			bases = appendBaseCandidates(bases, filepath.Join(cwd, "desktop"))
-		}
-		bases = appendBaseCandidates(bases, filepath.Dir(cwd), filepath.Join(filepath.Dir(cwd), "desktop"))
-	}
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		bases = appendBaseCandidates(
-			bases,
-			exeDir,
-			filepath.Join(exeDir, ".."),
-			filepath.Join(exeDir, "..", "Resources"),
-			filepath.Join(exeDir, "..", "..", "Resources"),
-			filepath.Join(exeDir, "..", "..", ".."),
-		)
-	}
-	if runtimeDir := strings.TrimSpace(os.Getenv("WHITEDNS_RUNTIME_DIR")); runtimeDir != "" {
-		bases = appendBaseCandidates(bases, filepath.Dir(runtimeDir))
-	}
-	return bases
-}
-
-func appendBaseCandidates(values []string, candidates ...string) []string {
-	for _, candidate := range candidates {
-		candidate = filepath.Clean(candidate)
-		if candidate == "." || candidate == string(filepath.Separator) {
-			continue
-		}
-		values = appendUnique(values, candidate)
-	}
-	return values
-}
-
 func publicListenTarget(cfg storm.LaunchConfig) (string, int) {
 	if cfg.PublicListenPort == 0 {
 		return cfg.Settings.ListenIP, cfg.Settings.ListenPort
@@ -2044,11 +2285,71 @@ func publicListenTarget(cfg storm.LaunchConfig) (string, int) {
 	return cfg.PublicListenIP, cfg.PublicListenPort
 }
 
-func writePIDFile(path string, pid int) error {
+// PID files record pid + executable path + process start identity. A stale
+// process is only signalled when all three still match, so a reused PID
+// belonging to an unrelated program is never killed.
+func writePIDFile(path string, pid int, exePath string) error {
 	if strings.TrimSpace(path) == "" || pid <= 0 {
 		return nil
 	}
-	return os.WriteFile(path, []byte(fmt.Sprintf("%d\n", pid)), 0o600)
+	absExe, err := filepath.Abs(exePath)
+	if err != nil {
+		absExe = exePath
+	}
+	startID, _ := processStartIdentity(pid)
+	record := fmt.Sprintf("%d\n%s\n%s\n", pid, absExe, startID)
+	return os.WriteFile(path, []byte(record), 0o600)
+}
+
+type pidRecord struct {
+	pid     int
+	exePath string
+	startID string
+}
+
+func readPIDRecord(path string) (pidRecord, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return pidRecord{}, false
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) < 3 {
+		return pidRecord{}, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(lines[0]))
+	if err != nil || pid <= 0 {
+		return pidRecord{}, false
+	}
+	record := pidRecord{pid: pid, exePath: strings.TrimSpace(lines[1]), startID: strings.TrimSpace(lines[2])}
+	if record.exePath == "" || record.startID == "" {
+		return pidRecord{}, false
+	}
+	return record, true
+}
+
+func pidRecordMatches(record pidRecord) bool {
+	if !processExists(record.pid) {
+		return false
+	}
+	exe, err := processExecutablePath(record.pid)
+	if err != nil || exe == "" {
+		return false
+	}
+	if absExe, err := filepath.Abs(exe); err == nil {
+		exe = absExe
+	}
+	if !samePath(exe, record.exePath) {
+		return false
+	}
+	startID, err := processStartIdentity(record.pid)
+	return err == nil && startID != "" && startID == record.startID
+}
+
+func samePath(a, b string) bool {
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 func cleanupStaleLaunchFiles(runtimeDir string, stopTimeout time.Duration, log func(string), platform string, runner SystemProxyCommandRunner) error {
@@ -2131,42 +2432,92 @@ func isLaunchFile(name string) bool {
 }
 
 func stopStaleProcessFromPIDFile(path string, stopTimeout time.Duration, log func(string)) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	record, ok := readPIDRecord(path)
+	if !ok {
+		// Legacy or damaged record: identity cannot be proven, never kill.
+		logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup skipped %s: no verified process identity recorded", filepath.Base(path)))
 		return
 	}
-	fields := strings.Fields(string(raw))
-	if len(fields) == 0 {
+	if !processExists(record.pid) {
 		return
 	}
-	pidText := strings.TrimSpace(fields[0])
-	pid, err := strconv.Atoi(pidText)
-	if err != nil || pid <= 0 {
+	if !pidRecordMatches(record) {
+		logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup skipped pid %d: executable/start-time do not match the recorded helper (possible PID reuse)", record.pid))
 		return
 	}
-	proc, err := os.FindProcess(pid)
+	proc, err := os.FindProcess(record.pid)
 	if err != nil {
 		return
 	}
 	if err := proc.Signal(os.Interrupt); err != nil {
-		logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup warning: stale process %d did not accept graceful stop: %v", pid, err))
-		_ = proc.Kill()
+		logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup warning: stale process %d did not accept graceful stop: %v", record.pid, err))
+		if pidRecordMatches(record) {
+			_ = proc.Kill()
+		}
 		return
 	}
 	deadline := time.Now().Add(stopTimeout)
 	for time.Now().Before(deadline) {
-		if !processExists(pid) {
-			logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup stopped stale process %d gracefully", pid))
+		if !processExists(record.pid) {
+			logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup stopped stale process %d gracefully", record.pid))
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup warning: stale process %d did not stop within %s; forcing termination", pid, stopTimeout))
+	if !pidRecordMatches(record) {
+		logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup skipped force-kill of pid %d: identity changed", record.pid))
+		return
+	}
+	logRuntimeCleanup(log, fmt.Sprintf("Runtime cleanup warning: stale process %d did not stop within %s; forcing termination", record.pid, stopTimeout))
 	_ = proc.Kill()
 }
 
 func logRuntimeCleanup(log func(string), line string) {
 	if log != nil {
 		log(line)
+	}
+}
+
+// pruneRuntimeLogs bounds engine log files (LOG_TO_FILE): at most 20 files,
+// none older than 14 days, at most 50 MiB total, oldest removed first.
+func pruneRuntimeLogs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type logFile struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	files := []logFile{}
+	var total int64
+	cutoff := time.Now().Add(-14 * 24 * time.Hour)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(path)
+			continue
+		}
+		files = append(files, logFile{path, info.Size(), info.ModTime()})
+		total += info.Size()
+	}
+	for len(files) > 0 && (len(files) > 20 || total > 50<<20) {
+		oldest := 0
+		for i := range files {
+			if files[i].mod.Before(files[oldest].mod) {
+				oldest = i
+			}
+		}
+		_ = os.Remove(files[oldest].path)
+		total -= files[oldest].size
+		files = append(files[:oldest], files[oldest+1:]...)
 	}
 }

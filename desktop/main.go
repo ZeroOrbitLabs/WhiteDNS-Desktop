@@ -27,6 +27,21 @@ func main() {
 		println("Startup error:", err.Error())
 		return
 	}
+	configDir := resumeDir
+	if configDir == "" {
+		var err error
+		configDir, err = appConfigDir()
+		if err != nil {
+			println("Startup error:", err.Error())
+			return
+		}
+	}
+	instanceLock, err := acquireSingleInstanceLock(configDir)
+	if err != nil {
+		println("WhiteDNS Desktop:", err.Error())
+		return
+	}
+	defer instanceLock.Close()
 	var app *App
 	if resume != nil {
 		app, err = newAppInConfigDir(resumeDir)

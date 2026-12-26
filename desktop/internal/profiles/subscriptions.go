@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -43,7 +45,7 @@ func SubscriptionURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func FetchSubscription(ctx context.Context, raw string, allowHTTP bool) (SubscriptionDocument, error) {
+func FetchSubscription(ctx context.Context, raw string, allowHTTP bool, allowPrivate bool) (SubscriptionDocument, error) {
 	address, err := SubscriptionURL(raw)
 	if err != nil {
 		return SubscriptionDocument{}, err
@@ -54,6 +56,12 @@ func FetchSubscription(ctx context.Context, raw string, allowHTTP bool) (Subscri
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// SSRF guard: resolve inside the dialer and refuse private/internal
+	// destinations (including redirect targets and DNS-rebinding answers)
+	// unless the user explicitly allowed a private source. Dialing the
+	// validated IP directly closes the resolve-then-dial race.
+	transport.DialContext = subscriptionDialContext(allowPrivate)
+	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 60 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
@@ -86,10 +94,10 @@ func FetchSubscription(ctx context.Context, raw string, allowHTTP bool) (Subscri
 	if len(body) > maxSubscriptionBytes {
 		return SubscriptionDocument{}, fmt.Errorf("subscription exceeds 1 MiB")
 	}
-	return ParseSubscription(address, string(body), resp.Header, allowHTTP, time.Now())
+	return ParseSubscription(address, string(body), resp.Header, allowHTTP, allowPrivate, time.Now())
 }
 
-func ParseSubscription(address, body string, headers http.Header, allowHTTP bool, now time.Time) (SubscriptionDocument, error) {
+func ParseSubscription(address, body string, headers http.Header, allowHTTP bool, allowPrivate bool, now time.Time) (SubscriptionDocument, error) {
 	address, err := SubscriptionURL(address)
 	if err != nil {
 		return SubscriptionDocument{}, err
@@ -130,7 +138,7 @@ func ParseSubscription(address, body string, headers http.Header, allowHTTP bool
 	if len(profiles) == 0 {
 		return SubscriptionDocument{}, fmt.Errorf("subscription contains no profiles")
 	}
-	source := model.SubscriptionSource{URL: address, AllowHTTP: allowHTTP, UpdatedAt: now.UnixMilli(), IntervalHours: 12}
+	source := model.SubscriptionSource{URL: address, AllowHTTP: allowHTTP, AllowPrivate: allowPrivate, UpdatedAt: now.UnixMilli(), IntervalHours: 12}
 	if h, e := strconv.Atoi(headers.Get("Profile-Update-Interval")); e == nil {
 		source.IntervalHours = max(1, min(168, h))
 	}
@@ -249,4 +257,71 @@ func ApplySubscription(state model.AppState, doc SubscriptionDocument, selectImp
 		}
 	}
 	return state
+}
+
+var nonGlobalPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+func isPublicSubscriptionIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || !ip.IsGlobalUnicast() {
+		return false
+	}
+	for _, prefix := range nonGlobalPrefixes {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func subscriptionDialContext(allowPrivate bool) func(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		var addrs []netip.Addr
+		if ip, err := netip.ParseAddr(host); err == nil {
+			addrs = []netip.Addr{ip}
+		} else {
+			resolved, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			addrs = resolved
+		}
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("subscription host %s did not resolve", host)
+		}
+		var lastErr error
+		for _, ip := range addrs {
+			// Link-local (cloud metadata), multicast and unspecified stay
+			// blocked even with private-source consent.
+			unmapped := ip.Unmap()
+			if unmapped.IsLinkLocalUnicast() || unmapped.IsLinkLocalMulticast() || unmapped.IsMulticast() || unmapped.IsUnspecified() {
+				return nil, fmt.Errorf("subscription destination %s resolves to a link-local or multicast address, which is always blocked", host)
+			}
+			if !allowPrivate && !isPublicSubscriptionIP(ip) {
+				return nil, fmt.Errorf("subscription destination %s resolves to a private/internal address; explicit permission is required for private sources", host)
+			}
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, lastErr
+	}
 }

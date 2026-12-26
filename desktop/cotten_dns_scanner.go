@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -92,7 +91,12 @@ func (a *App) runNativeDNSScanner(ctx context.Context, runID int64, bin, configF
 		return runErr
 	})
 	a.scannerMu.Lock()
-	if a.scannerRunID == runID { a.scannerChunked = false; a.scannerChunkOffset = 0; a.scannerChunkValidBase = 0; a.scannerChunkRejectedBase = 0 }
+	if a.scannerRunID == runID {
+		a.scannerChunked = false
+		a.scannerChunkOffset = 0
+		a.scannerChunkValidBase = 0
+		a.scannerChunkRejectedBase = 0
+	}
 	a.scannerMu.Unlock()
 	switch {
 	case ctx.Err() != nil:
@@ -116,15 +120,8 @@ func (a *App) runNativeDNSScannerChunk(ctx context.Context, runID int64, bin, co
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	scanner := bufio.NewScanner(out)
-	scanner.Buffer(make([]byte, 1024), 1024*1024)
-	for scanner.Scan() {
-		a.handleDNSScannerLogLine(runID, scanner.Text())
-	}
-	if scanner.Err() != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return fmt.Errorf("DNS scanner output could not be read")
-	}
+	drainScannerOutput(out, 1024*1024, func(line string) {
+		a.handleDNSScannerLogLine(runID, line)
+	})
 	return cmd.Wait()
 }

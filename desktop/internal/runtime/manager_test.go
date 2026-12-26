@@ -37,8 +37,8 @@ func TestManagerStartsFakeStormDNSAndStopsCleanly(t *testing.T) {
 			RuntimeDir:     filepath.Join(tempDir, "runtime"),
 			BinaryPath:     helper,
 			XrayBinaryPath: xray,
-			StartTimeout:   5 * time.Second,
-			StopTimeout:    2 * time.Second,
+			TunnelProbe:    func(context.Context, string, string, string) error { return nil }, StartTimeout: 5 * time.Second,
+			StopTimeout: 2 * time.Second,
 		},
 		Callbacks{
 			OnLog: func(line string) { callbackMu.Lock(); defer callbackMu.Unlock(); logs = append(logs, line) },
@@ -134,8 +134,8 @@ func TestManagerUsesCottenDNSBinaryAndExactRuntimeConfigPath(t *testing.T) {
 			RuntimeDir:          runtimeDir,
 			CottenDNSBinaryPath: cottenHelper,
 			XrayBinaryPath:      xray,
-			StartTimeout:        5 * time.Second,
-			StopTimeout:         2 * time.Second,
+			TunnelProbe:         func(context.Context, string, string, string) error { return nil }, StartTimeout: 5 * time.Second,
+			StopTimeout: 2 * time.Second,
 		},
 		Callbacks{},
 	)
@@ -251,6 +251,7 @@ func TestManagerEmitsHostTrafficStatsFromSampler(t *testing.T) {
 				{RXBytes: 2400, TXBytes: 1200},
 			}},
 			TrafficInterval: 20 * time.Millisecond,
+			TunnelProbe:     func(context.Context, string, string, string) error { return nil },
 			StartTimeout:    5 * time.Second,
 			StopTimeout:     2 * time.Second,
 		},
@@ -537,6 +538,7 @@ func TestManagerRuntimeConfigForcesAndPurgesMTUResolverStateFile(t *testing.T) {
 			BinaryPath:     helper,
 			XrayBinaryPath: xray,
 			TrafficSampler: traffic.SamplerFunc(func(context.Context, int) (traffic.Counters, error) { return traffic.Counters{}, traffic.ErrNoSample }),
+			TunnelProbe:    func(context.Context, string, string, string) error { return nil },
 			StartTimeout:   5 * time.Second,
 			StopTimeout:    2 * time.Second,
 		},
@@ -633,7 +635,7 @@ func TestManagerDoesNotAppendHistoricalResolversToSelectedInput(t *testing.T) {
 				runtimeDir := t.TempDir()
 				manager := NewManager(Options{RuntimeDir: runtimeDir, BinaryPath: helper,
 					CottenDNSBinaryPath: helper, XrayBinaryPath: xray,
-					StartTimeout: 5 * time.Second, StopTimeout: time.Second}, Callbacks{})
+					TunnelProbe: func(context.Context, string, string, string) error { return nil }, StartTimeout: 5 * time.Second, StopTimeout: time.Second}, Callbacks{})
 				for _, engine := range []string{model.ImportTypeMasterDNS, model.ImportTypeCottenDNS, model.ImportTypeSoar} {
 					manager.persistValidResolvers(engine, model.ResolverRuntimeState{ValidResolvers: []string{"9.9.9.9:5353"}})
 				}
@@ -760,7 +762,7 @@ func TestManagerFindsPrebuiltClientInClientsDir(t *testing.T) {
 	}
 }
 
-func TestManagerFindsPrebuiltClientFromEnvDir(t *testing.T) {
+func TestManagerIgnoresEnvDirAndRequiresExecutableHelper(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("executable permission bits do not exist on Windows")
 	}
@@ -779,25 +781,28 @@ func TestManagerFindsPrebuiltClientFromEnvDir(t *testing.T) {
 	}
 	t.Setenv("WHITEDNS_CLIENTS_DIR", clientsDir)
 
-	manager := NewManager(
-		Options{
-			RuntimeDir: filepath.Join(tempDir, "runtime"),
-		},
-		Callbacks{},
-	)
+	// Env-selected directories are not trusted and non-executable files are
+	// never chmodded into helpers.
+	manager := NewManager(Options{RuntimeDir: filepath.Join(tempDir, "runtime"), ClientsDir: clientsDir}, Callbacks{})
+	if _, err := manager.resolveBinary(context.Background()); err == nil {
+		t.Fatal("non-executable helper was accepted")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 != 0 {
+		t.Fatalf("helper was chmodded, mode=%v", info.Mode())
+	}
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	resolved, err := manager.resolveBinary(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resolved != target {
 		t.Fatalf("expected %s, got %s", target, resolved)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode()&0o111 == 0 {
-		t.Fatalf("expected helper to be made executable, mode=%v", info.Mode())
 	}
 }
 
@@ -1183,7 +1188,7 @@ func TestCleanupStaleLaunchFilesWaitsBeforeForceKill(t *testing.T) {
 	waitForFile(t, readyFile)
 
 	pidFile := filepath.Join(tempDir, ".wd-1.xray.pid")
-	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d\n", cmd.Process.Pid)), 0o600); err != nil {
+	if err := writePIDFile(pidFile, cmd.Process.Pid, helper); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(tempDir, ".wd-1.xray.json"), []byte("{}"), 0o600); err != nil {
@@ -1377,6 +1382,23 @@ func main() {
 		panic(err)
 	}
 	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil { return }
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 64)
+				n, _ := conn.Read(buf)
+				if n >= 2 && buf[0] == 0x05 {
+					_, _ = conn.Write([]byte{0x05, 0x00})
+					_, _ = conn.Read(buf)
+				} else if n > 0 {
+					_, _ = conn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+				}
+			}(conn)
+		}
+	}()
 	fmt.Println("WD_PROGRESS phase=starting percent=5")
 	fmt.Println("WD_RESOLVERS active=1.1.1.1 standby=- valid=1.1.1.1")
 	fmt.Println("WD_PROGRESS phase=connected percent=100")
@@ -1436,6 +1458,23 @@ func main() {
 		panic(err)
 	}
 	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil { return }
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 64)
+				n, _ := conn.Read(buf)
+				if n >= 2 && buf[0] == 0x05 {
+					_, _ = conn.Write([]byte{0x05, 0x00})
+					_, _ = conn.Read(buf)
+				} else if n > 0 {
+					_, _ = conn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+				}
+			}(conn)
+		}
+	}()
 	fmt.Println("xray ready")
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
@@ -1613,5 +1652,120 @@ func TestCottenMaxStartupRecoveryIsScopedToSelectedMaxMode(t *testing.T) {
 				t.Fatalf("recovery enabled=%v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestListenerIdentityProbeRejectsNonSOCKS(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte("HELLO\r\n"))
+			_ = conn.Close()
+		}
+	}()
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := probeSOCKS5Listener(conn); err == nil {
+		t.Fatal("non-SOCKS listener accepted as SOCKS5")
+	}
+}
+
+func TestVerifyTunnelRequiresProbeSuccess(t *testing.T) {
+	active := &activeProcess{done: make(chan struct{}), tunnelReady: make(chan struct{})}
+	manager := NewManager(Options{StartTimeout: 300 * time.Millisecond, TunnelProbe: func(context.Context, string, string, string) error {
+		return errProbe
+	}}, Callbacks{})
+	manager.active = active
+	cfg := storm.LaunchConfig{Engine: model.ImportTypeMasterDNS}
+	settings := model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: 1080}
+	if err := manager.verifyTunnel(context.Background(), cfg, settings, active); err == nil {
+		t.Fatal("tunnel reported verified without probe success")
+	}
+	manager.options.TunnelProbe = func(context.Context, string, string, string) error { return nil }
+	if err := manager.verifyTunnel(context.Background(), cfg, settings, active); err != nil {
+		t.Fatalf("probe success rejected: %v", err)
+	}
+}
+
+var errProbe = &probeError{"no tunnel"}
+
+type probeError struct{ msg string }
+
+func (e *probeError) Error() string { return e.msg }
+
+func TestStalePIDIdentityMismatchNeverKills(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".wd-1.masterdns.pid")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Record our own pid but a wrong executable: must be treated as reuse.
+	if err := writePIDFile(path, os.Getpid(), filepath.Join(dir, "other-helper")); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := readPIDRecord(path)
+	if !ok {
+		t.Fatal("record not parsed")
+	}
+	if pidRecordMatches(record) {
+		t.Fatal("mismatched executable matched")
+	}
+	// Correct identity matches.
+	if err := writePIDFile(path, os.Getpid(), exe); err != nil {
+		t.Fatal(err)
+	}
+	record, _ = readPIDRecord(path)
+	if !pidRecordMatches(record) {
+		t.Fatal("correct identity did not match")
+	}
+	// Legacy pid-only record is refused.
+	_ = os.WriteFile(path, []byte("12345\n"), 0o600)
+	if _, ok := readPIDRecord(path); ok {
+		t.Fatal("legacy record accepted")
+	}
+}
+
+func TestHelperLookupExactNamesAndNoChmod(t *testing.T) {
+	dir := t.TempDir()
+	lookalike := filepath.Join(dir, "evil-masterdns-client-backdoor")
+	if err := os.WriteFile(lookalike, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findClientBinaryInDir(dir); ok {
+		t.Fatal("substring lookalike helper accepted")
+	}
+	exact := filepath.Join(dir, "masterdns-client")
+	if err := os.WriteFile(exact, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if isExecutableFile(exact) {
+		t.Fatal("non-executable accepted")
+	}
+	info, _ := os.Stat(exact)
+	if info.Mode()&0o111 != 0 {
+		t.Fatal("isExecutableFile chmodded the file")
+	}
+	if err := os.Chmod(exact, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findClientBinaryInDir(dir); !ok {
+		t.Fatal("exact managed helper rejected")
+	}
+	// A mismatching hash sidecar rejects it.
+	_ = os.WriteFile(exact+".sha256", []byte(strings.Repeat("0", 64)+"\n"), 0o600)
+	if _, ok := findClientBinaryInDir(dir); ok {
+		t.Fatal("hash-mismatched helper accepted")
 	}
 }

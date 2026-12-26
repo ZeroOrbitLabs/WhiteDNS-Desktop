@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -33,7 +32,7 @@ func (a *App) SaveRuntimeLogs(rawText string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", nil
 	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := writePrivateFile(path, []byte(text)); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -44,7 +43,7 @@ func normalizeRuntimeLogExport(rawText string) string {
 	if text == "" {
 		return ""
 	}
-	return text + "\n"
+	return redactRuntimeLogText(text) + "\n"
 }
 
 func defaultRuntimeLogFilename(now time.Time) string {

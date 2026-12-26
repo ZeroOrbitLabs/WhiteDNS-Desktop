@@ -36,7 +36,7 @@ func TestMacOSSudoersRuleIsNarrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(rule, "NOPASSWD") != 6 || strings.Contains(rule, "ALL=(ALL)") {
+	if strings.Count(rule, "NOPASSWD") != 1 || strings.Contains(rule, "ALL=(ALL)") || strings.Contains(rule, "*") || !strings.Contains(rule, macOSProxyHelperPath) {
 		t.Fatalf("rule too broad:\n%s", rule)
 	}
 	if _, err := macOSSudoersRule("bad;rm"); err == nil {

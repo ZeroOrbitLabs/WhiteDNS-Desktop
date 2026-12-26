@@ -12,16 +12,24 @@ import (
 
 // macOS requires administrator rights for networksetup proxy changes on many
 // systems; the plain call fails with exit status 14 and no prompt. WhiteDNS
-// asks once: a single administrator prompt installs a narrow sudoers rule
-// that allows only the six networksetup proxy subcommands, after which
-// connect/disconnect/restore run through `sudo -n` with no further prompt.
+// asks once per session: a single administrator prompt installs a root-owned
+// validating wrapper plus a sudoers rule naming exactly that wrapper (no
+// wildcard arguments). The wrapper only forwards the allowlisted proxy
+// subcommands after strict argument validation, and can remove itself and
+// the rule, which restore/exit does so no permanent NOPASSWD rule remains.
+const (
+	macOSProxyHelperPath = "/Library/PrivilegedHelperTools/whitedns-proxy-helper"
+	macOSSudoersPath     = "/etc/sudoers.d/whitedns-proxy"
+)
+
 var macOSProxyMutatingCommands = map[string]bool{
-	"-setwebproxy":              true,
-	"-setwebproxystate":         true,
-	"-setsecurewebproxy":        true,
-	"-setsecurewebproxystate":   true,
-	"-setsocksfirewallproxy":    true,
+	"-setwebproxy":                true,
+	"-setwebproxystate":           true,
+	"-setsecurewebproxy":          true,
+	"-setsecurewebproxystate":     true,
+	"-setsocksfirewallproxy":      true,
 	"-setsocksfirewallproxystate": true,
+	"-setproxybypassdomains":      true,
 }
 
 var macOSUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -33,6 +41,17 @@ func validateMacOSProxyMutation(args []string) error {
 	service := args[1]
 	if service == "" || strings.ContainsAny(service, "\n\r\x00") {
 		return fmt.Errorf("invalid network service")
+	}
+	if args[0] == "-setproxybypassdomains" {
+		if len(args) < 3 || len(args) > 64 {
+			return fmt.Errorf("invalid proxy bypass command")
+		}
+		for _, domain := range args[2:] {
+			if domain == "" || strings.ContainsAny(domain, " \t\n\r\x00") {
+				return fmt.Errorf("invalid proxy bypass domain")
+			}
+		}
+		return nil
 	}
 	if strings.HasSuffix(args[0], "state") {
 		if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
@@ -61,16 +80,49 @@ func macOSSudoersRule(username string) (string, error) {
 	if !macOSUsernamePattern.MatchString(username) {
 		return "", fmt.Errorf("invalid username for sudoers rule")
 	}
-	var b strings.Builder
-	b.WriteString("# Installed once by WhiteDNS Desktop: proxy settings only.\n")
-	for _, cmd := range []string{
-		"-setwebproxy", "-setwebproxystate",
-		"-setsecurewebproxy", "-setsecurewebproxystate",
-		"-setsocksfirewallproxy", "-setsocksfirewallproxystate",
-	} {
-		fmt.Fprintf(&b, "%s ALL=(root) NOPASSWD: /usr/sbin/networksetup %s *\n", username, cmd)
+	return fmt.Sprintf("# Installed by WhiteDNS Desktop for this session only; removed on disconnect.\n%s ALL=(root) NOPASSWD: %s\n", username, macOSProxyHelperPath), nil
+}
+
+// macOSProxyHelperScript is the root-owned wrapper the sudoers rule names.
+// It re-validates every argument before exec'ing networksetup, and supports
+// exactly one extra operation: removing itself and the sudoers rule.
+const macOSProxyHelperScript = `#!/bin/sh
+set -eu
+if [ "${1:-}" = "--remove-self" ]; then
+  [ "$#" -eq 1 ] || exit 64
+  rm -f /etc/sudoers.d/whitedns-proxy /Library/PrivilegedHelperTools/whitedns-proxy-helper /usr/local/libexec/whitedns-proxy-helper
+  exit 0
+fi
+case "${1:-}" in
+  -setwebproxy|-setsecurewebproxy|-setsocksfirewallproxy)
+    case "$#" in 4|7) ;; *) exit 64 ;; esac
+    case "$4" in ''|*[!0-9]*) exit 64 ;; esac
+    [ "$4" -ge 1 ] && [ "$4" -le 65535 ] || exit 64
+    if [ "$#" -eq 7 ]; then [ "$5" = "on" ] || exit 64; fi
+    ;;
+  -setwebproxystate|-setsecurewebproxystate|-setsocksfirewallproxystate)
+    [ "$#" -eq 3 ] || exit 64
+    case "$3" in on|off) ;; *) exit 64 ;; esac
+    ;;
+  -setproxybypassdomains)
+    [ "$#" -ge 3 ] && [ "$#" -le 64 ] || exit 64
+    ;;
+  *) exit 64 ;;
+esac
+for arg in "$@"; do
+  case "$arg" in *"
+"*|*"	"*) exit 64 ;; esac
+done
+exec /usr/sbin/networksetup "$@"
+`
+
+// removeMacOSSudoersRule asks the wrapper to delete the rule and itself.
+// Best effort: if it was never installed there is nothing to remove.
+func removeMacOSSudoersRule(ctx context.Context, runner SystemProxyCommandRunner) {
+	if runner == nil {
+		runner = runSystemProxyCommand
 	}
-	return b.String(), nil
+	_, _ = runner(ctx, "sudo", "-n", macOSProxyHelperPath, "--remove-self")
 }
 
 type macOSElevatingRunner struct {
@@ -92,7 +144,7 @@ func (r *macOSElevatingRunner) run(ctx context.Context, name string, args ...str
 		return output, err
 	}
 	// Plain call failed (typically exit status 14). Try the one-time rule.
-	sudoArgs := append([]string{"-n", "/usr/sbin/networksetup"}, args...)
+	sudoArgs := append([]string{"-n", macOSProxyHelperPath}, args...)
 	if out, sudoErr := r.base(ctx, "sudo", sudoArgs...); sudoErr == nil {
 		return out, nil
 	}
@@ -112,14 +164,20 @@ func installMacOSSudoersRule(ctx context.Context, runner SystemProxyCommandRunne
 	if err != nil {
 		return err
 	}
-	// Write via a temp file + visudo validation, atomically moved into place.
+	// Write helper + rule via temp files, visudo-validate the rule, then
+	// install both root-owned and non-writable by the user.
 	script := "set -e; " +
+		"mkdir -p /Library/PrivilegedHelperTools; chown root:wheel /Library/PrivilegedHelperTools; chmod 755 /Library/PrivilegedHelperTools; " +
+		"if [ -L " + macOSProxyHelperPath + " ]; then rm -f " + macOSProxyHelperPath + "; fi; " +
+		"htmp=$(mktemp /tmp/whitedns-helper.XXXXXX); " +
+		"cat > \"$htmp\" <<'WHITEDNS_HELPER'\n" + macOSProxyHelperScript + "WHITEDNS_HELPER\n" +
+		"install -o root -g wheel -m 555 \"$htmp\" " + macOSProxyHelperPath + "; rm -f \"$htmp\"; " +
 		"tmp=$(mktemp /tmp/whitedns-sudoers.XXXXXX); " +
 		"cat > \"$tmp\" <<'WHITEDNS_RULE'\n" + rule + "WHITEDNS_RULE\n" +
 		"/usr/sbin/visudo -cf \"$tmp\" >/dev/null; " +
-		"install -o root -g wheel -m 440 \"$tmp\" /etc/sudoers.d/whitedns-proxy; " +
+		"install -o root -g wheel -m 440 \"$tmp\" " + macOSSudoersPath + "; " +
 		"rm -f \"$tmp\""
-	appleScript := "do shell script " + strconv.Quote(script) + " with administrator privileges with prompt \"WhiteDNS needs one-time administrator approval to manage the system proxy.\""
+	appleScript := "do shell script " + strconv.Quote(script) + " with administrator privileges with prompt \"WhiteDNS needs administrator approval to manage the system proxy for this session. The permission is removed on disconnect.\""
 	_, err = runner(ctx, "osascript", "-e", appleScript)
 	return err
 }

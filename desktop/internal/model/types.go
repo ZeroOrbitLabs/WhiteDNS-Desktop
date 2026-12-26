@@ -314,6 +314,7 @@ type SettingsProfile struct {
 	StartupMode                      string          `json:"startupMode"`
 	PingWatchdogSeconds              int             `json:"pingWatchdogSeconds"`
 	LogLevel                         string          `json:"logLevel"`
+	LogToFile                        bool            `json:"logToFile"`
 	CottenDNSOptions                 *map[string]any `json:"cottenDnsOptions,omitempty"`
 }
 
@@ -721,7 +722,7 @@ func DefaultConnectionProfile() ConnectionProfile {
 		ID:               DefaultConnectionProfileID,
 		Name:             "Connection",
 		ImportType:       ImportTypeMasterDNS,
-		EncryptionMethod: 1,
+		EncryptionMethod: 5,
 	}
 }
 

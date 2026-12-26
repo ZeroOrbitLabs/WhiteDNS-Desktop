@@ -149,7 +149,7 @@ ADAPTIVE_DUPLICATION_TARGET_DELIVERY = 0.95
 # 4 = AES-192-GCM
 # 5 = AES-256-GCM
 # Must match server DATA_ENCRYPTION_METHOD.
-DATA_ENCRYPTION_METHOD = 1
+DATA_ENCRYPTION_METHOD = 5
 
 # Shared encryption key.
 # Required on the client.
@@ -731,7 +731,7 @@ TERMINAL_UI = "auto"
 # When true, the session log and the resolver-cache statistics log are both
 # written to LOG_DIR.  Enabled by default so that logs from each session are
 # available for review and for log-based startup (see Section 10).
-LOG_TO_FILE = true
+LOG_TO_FILE = false
 
 # Directory (relative to the config file, or absolute) where log files are stored.
 LOG_DIR = "logs"

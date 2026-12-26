@@ -43,10 +43,10 @@ func TestSubscriptionAPIsImportRefreshAndFailures(t *testing.T) {
 	store := profiles.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	app := &App{store: store, state: model.DefaultAppState()}
 	initial := app.state.ConnectionProfiles[0]
-	if _, err := app.ImportSubscription(srv.URL, false); err == nil || requests.Load() != 0 {
+	if _, err := app.ImportSubscription(srv.URL, false, false); err == nil || requests.Load() != 0 {
 		t.Fatal("HTTP was fetched without consent")
 	}
-	state, err := app.ImportSubscription(srv.URL, true)
+	state, err := app.ImportSubscription(srv.URL, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestSubscriptionAPIsImportRefreshAndFailures(t *testing.T) {
 	}
 	app.state.Runtime.Status = model.RuntimeConnected
 	before = requests.Load()
-	if _, err = app.ImportSubscription(srv.URL, true); err == nil {
+	if _, err = app.ImportSubscription(srv.URL, true, true); err == nil {
 		t.Fatal("active import accepted")
 	}
 	if _, err = app.RefreshSubscriptions(false); err == nil || requests.Load() != before {
@@ -102,7 +102,7 @@ func TestSubscriptionImportRollsBackOnSaveFailure(t *testing.T) {
 	}
 	app := &App{store: profiles.NewStore(filepath.Join(block, "state.json")), state: model.DefaultAppState()}
 	before := app.GetAppState()
-	if _, err = app.ImportSubscription(srv.URL, true); err == nil {
+	if _, err = app.ImportSubscription(srv.URL, true, true); err == nil {
 		t.Fatal("expected write failure")
 	}
 	if !reflect.DeepEqual(before, app.GetAppState()) {
@@ -115,10 +115,21 @@ func TestSoarDoesNotUseMasterTOMLOrDeleteBuiltInProxy(t *testing.T) {
 	if _, err := app.ExportSettingsProfileToml(model.DefaultSoarSettingsProfile()); err == nil {
 		t.Fatal("exported Soar as MasterDNS TOML")
 	}
-	if _, err := app.ImportSettingsProfileToml("LISTEN_PORT = 10887", "Soar", model.ImportTypeSoar); err == nil {
+	if _, err := app.ImportSettingsProfileToml("LISTEN_PORT = 10887", "Soar", model.ImportTypeSoar, false); err == nil {
 		t.Fatal("imported MasterDNS TOML as Soar")
 	}
 	if _, err := app.DeleteSettingsProfile(model.DefaultSoarSettingsID); err == nil {
 		t.Fatal("deleted built-in Soar proxy")
+	}
+}
+
+func TestSubscriptionPrivateDestinationNeedsConsent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("soar://x"))
+	}))
+	defer srv.Close()
+	app := &App{store: profiles.NewStore(filepath.Join(t.TempDir(), "state.json")), state: model.DefaultAppState()}
+	if _, err := app.ImportSubscription(srv.URL, true, false); err == nil {
+		t.Fatal("private subscription destination fetched without consent")
 	}
 }
