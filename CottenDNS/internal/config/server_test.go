@@ -35,7 +35,7 @@ func TestServerClientPolicyRangesAreWireSafe(t *testing.T) {
 	if got.MaxAllowedClientPacketDuplication != 15 || got.MaxAllowedClientSetupPacketDuplication != 0 ||
 		got.MaxAllowedClientUploadMTU != 255 || got.MaxAllowedClientDownloadMTU != 4096 ||
 		got.MaxAllowedClientRxTxWorkers != 255 || got.MinAllowedClientPingAggressiveInterval != 1 ||
-		got.MaxAllowedClientPacketsPerBatch != 255 || got.MaxAllowedClientARQWindowSize != 65535 ||
+		got.MaxAllowedClientPacketsPerBatch != 255 || got.MaxAllowedClientARQWindowSize != 16000 ||
 		got.MaxAllowedClientARQDataNackMaxGap != 255 || got.MinAllowedClientCompressionMinSize != 65535 ||
 		got.MinAllowedClientARQInitialRTOSeconds != 1 {
 		t.Fatalf("policy was not clamped to wire-safe ranges: %+v", got)

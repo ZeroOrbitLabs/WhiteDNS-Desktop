@@ -334,7 +334,10 @@ func NewARQ(streamID uint16, sessionID uint8, enqueuer PacketEnqueuer, localConn
 		logger = &DummyLogger{}
 	}
 
-	windowSize := max(cfg.WindowSize, 300)
+	// Sequence numbers are uint16 and receive-side old/new discrimination
+	// uses the half-space (diff >= 32768 means old). The window must stay
+	// well below that or wrapped sequences alias live ones.
+	windowSize := min(max(cfg.WindowSize, 300), 16000)
 	receiveWindowSize := max(windowSize, windowSize*2)
 
 	limit := max(int(float64(windowSize)*0.8), 50)
@@ -1193,8 +1196,12 @@ func (a *ARQ) ioLoop() {
 			if !ok {
 				a.mu.Lock()
 				if info, exists := a.sndBuf[sn]; exists {
+					// Mark dispatched so retransmit logic requeues it, but do
+					// not fake LastSentAt: the packet was never transmitted,
+					// and ReceiveAck uses LastSentAt to reject forged ACKs
+					// for unsent data. Zero LastSentAt already reads as
+					// long-overdue to checkRetransmits.
 					info.Dispatched = true
-					info.LastSentAt = time.Now().Add(-info.CurrentRTO)
 				}
 				a.mu.Unlock()
 			}
@@ -1838,7 +1845,11 @@ func (a *ARQ) ReceiveAck(packetType uint8, sn uint16) bool {
 	var sample time.Duration
 	sampleEligible := false
 
-	if info, exists := a.sndBuf[sn]; exists {
+	if info, exists := a.sndBuf[sn]; exists && (info.Retries > 0 || !info.LastSentAt.IsZero()) {
+		// An ACK for data that was never actually transmitted (still queued,
+		// LastSentAt zero, no retries) is forged or misdirected: ignoring it
+		// prevents silent data loss. ACKs beyond the highest sent sequence
+		// find no sndBuf entry and are likewise ignored.
 		if info.SampleEligible && info.Dispatched && !info.LastSentAt.IsZero() {
 			sample = now.Sub(info.LastSentAt)
 			sampleEligible = true

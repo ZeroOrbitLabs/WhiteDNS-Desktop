@@ -10,10 +10,14 @@ package security
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -57,11 +61,23 @@ func putCryptoBuffer(bufPtr *[]byte) {
 }
 
 type Codec struct {
-	method  int
-	key     []byte
-	encrypt func(dst, src []byte) ([]byte, error)
-	decrypt func(dst, src []byte) ([]byte, error)
+	aead           cipher.AEAD
+	method         int
+	key            []byte
+	encrypt        func(dst, src []byte) ([]byte, error)
+	decrypt        func(dst, src []byte) ([]byte, error)
+	downstreamOnce sync.Once
+	downstream     *Codec
+	downstreamErr  error
 }
+
+// DownstreamEncryptedFlag uses a spare bit in the existing response-mode
+// byte. Old clients never set it and keep the plaintext reply format;
+// upgraded clients with a non-zero method require encrypted replies during
+// probing, setup and established traffic, and never fall back to plaintext.
+const DownstreamEncryptedFlag uint8 = 0x80
+
+const downstreamHMACTagSize = 16
 
 func NewCodecFromConfig(cfg config.ServerConfig, rawKey string) (*Codec, error) {
 	return NewCodec(cfg.DataEncryptionMethod, rawKey)
@@ -71,8 +87,10 @@ func NewCodec(method int, rawKey string) (*Codec, error) {
 	if method < 0 || method > 5 {
 		return nil, ErrInvalidCodecMethod
 	}
+	return newCodecWithKey(method, deriveKey(method, rawKey))
+}
 
-	derivedKey := deriveKey(method, rawKey)
+func newCodecWithKey(method int, derivedKey []byte) (*Codec, error) {
 	codec := &Codec{
 		method: method,
 		key:    derivedKey,
@@ -93,6 +111,7 @@ func NewCodec(method int, rawKey string) (*Codec, error) {
 		if err != nil {
 			return nil, err
 		}
+		codec.aead = aead
 		codec.encrypt = codec.makeAESEncryptor(aead)
 		codec.decrypt = codec.makeAESDecryptor(aead)
 	default:
@@ -121,6 +140,87 @@ func (c *Codec) Method() int {
 		return 0
 	}
 	return c.method
+}
+
+func (c *Codec) downstreamCodec() (*Codec, error) {
+	if c == nil || c.method == 0 {
+		return nil, ErrInvalidCodecMethod
+	}
+	c.downstreamOnce.Do(func() {
+		// Direction-specific key: a captured upstream query cannot be
+		// reflected as a server reply.
+		h := hmac.New(sha256.New, c.key)
+		h.Write([]byte("WhiteDNS downstream v1\x00"))
+		key := h.Sum(nil)[:requiredDerivedKeyLength(c.method)]
+		c.downstream, c.downstreamErr = newCodecWithKey(c.method, key)
+	})
+	return c.downstream, c.downstreamErr
+}
+
+// EncryptDownstream encrypts a server reply frame. AEAD methods (3/4/5)
+// authenticate with the question context as AAD. Legacy methods 1/2 encrypt
+// and append a truncated HMAC-SHA256 over context+ciphertext, so replies are
+// authenticated even though the upstream cipher itself is not.
+func (c *Codec) EncryptDownstream(data []byte, context ...[]byte) ([]byte, error) {
+	codec, err := c.downstreamCodec()
+	if err != nil {
+		return nil, err
+	}
+	var aad []byte
+	if len(context) > 0 {
+		aad = context[0]
+	}
+	if codec.aead != nil {
+		out := make([]byte, aesNonceSize, aesNonceSize+len(data)+codec.aead.Overhead())
+		if _, err := rand.Read(out); err != nil {
+			return nil, err
+		}
+		return codec.aead.Seal(out, out[:aesNonceSize], data, aad), nil
+	}
+	ciphertext, err := codec.Encrypt(data)
+	if err != nil {
+		return nil, err
+	}
+	h := hmac.New(sha256.New, codec.key)
+	h.Write([]byte("WhiteDNS downstream hmac v1\x00"))
+	h.Write(aad)
+	h.Write([]byte{0})
+	h.Write(ciphertext)
+	return append(ciphertext, h.Sum(nil)[:downstreamHMACTagSize]...), nil
+}
+
+func (c *Codec) DecryptDownstream(data []byte, context ...[]byte) ([]byte, error) {
+	codec, err := c.downstreamCodec()
+	if err != nil {
+		return nil, err
+	}
+	var aad []byte
+	if len(context) > 0 {
+		aad = context[0]
+	}
+	if codec.aead != nil {
+		if len(data) < aesNonceSize+codec.aead.Overhead() {
+			return nil, ErrInvalidCiphertext
+		}
+		plain, err := codec.aead.Open(nil, data[:aesNonceSize], data[aesNonceSize:], aad)
+		if err != nil {
+			return nil, ErrInvalidCiphertext
+		}
+		return plain, nil
+	}
+	if len(data) <= downstreamHMACTagSize {
+		return nil, ErrInvalidCiphertext
+	}
+	ciphertext, tag := data[:len(data)-downstreamHMACTagSize], data[len(data)-downstreamHMACTagSize:]
+	h := hmac.New(sha256.New, codec.key)
+	h.Write([]byte("WhiteDNS downstream hmac v1\x00"))
+	h.Write(aad)
+	h.Write([]byte{0})
+	h.Write(ciphertext)
+	if subtle.ConstantTimeCompare(tag, h.Sum(nil)[:downstreamHMACTagSize]) != 1 {
+		return nil, ErrInvalidCiphertext
+	}
+	return codec.Decrypt(ciphertext)
 }
 
 func (c *Codec) EncryptAndEncode(data []byte) (string, error) {
@@ -364,10 +464,32 @@ func newAESGCM(key []byte) (cipher.AEAD, error) {
 	return aead, nil
 }
 
-func deriveKey(method int, rawKey string) []byte {
-	bKey := []byte(rawKey)
-	targetLen := requiredDerivedKeyLength(method)
+// newKeyHexLength is the hex-text length of a freshly generated key for a
+// method: twice the derived-key byte length, so the text carries the full
+// entropy of the target key size (the old generator emitted one hex char per
+// target byte, i.e. half the entropy).
+func newKeyHexLength(method int) int {
+	return requiredDerivedKeyLength(method) * 2
+}
 
+// deriveKey maps the shared raw key text to cipher key bytes.
+//
+// Fresh keys (hex text of exactly newKeyHexLength) are hex-decoded and run
+// through HKDF-SHA256 with a per-method domain-separation info string, so the
+// same text used under two methods yields unrelated keys and the full entropy
+// reaches the cipher. Legacy keys (any other length, or non-hex text) keep the
+// exact historical derivation so existing client/server pairs keep working.
+func deriveKey(method int, rawKey string) []byte {
+	targetLen := requiredDerivedKeyLength(method)
+	if len(rawKey) == newKeyHexLength(method) {
+		if secret, err := hex.DecodeString(rawKey); err == nil && len(secret) == targetLen {
+			key, err := hkdf.Key(sha256.New, secret, nil, fmt.Sprintf("WhiteDNS key derivation v2 method %d", method), targetLen)
+			if err == nil {
+				return key
+			}
+		}
+	}
+	bKey := []byte(rawKey)
 	switch method {
 	case 2, 5:
 		sum := sha256.Sum256(bKey)

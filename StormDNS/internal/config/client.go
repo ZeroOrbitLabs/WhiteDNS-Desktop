@@ -175,8 +175,8 @@ func defaultClientConfig() ClientConfig {
 		ListenIP:                              "127.0.0.1",
 		ListenPort:                            18000,
 		SOCKS5Auth:                            false,
-		SOCKS5User:                            "master_dns_vpn",
-		SOCKS5Pass:                            "master_dns_vpn",
+		SOCKS5User:                            "",
+		SOCKS5Pass:                            "",
 		LocalDNSEnabled:                       false,
 		LocalDNSIP:                            "127.0.0.1",
 		LocalDNSPort:                          53,
@@ -219,7 +219,7 @@ func defaultClientConfig() ClientConfig {
 		UploadCompressionType:                 2,
 		DownloadCompressionType:               2,
 		CompressionMinSize:                    compression.DefaultMinSize,
-		DataEncryptionMethod:                  1,
+		DataEncryptionMethod:                  5,
 		EncryptionKey:                         "",
 		MinUploadMTU:                          100,
 		MinDownloadMTU:                        1000,
@@ -418,8 +418,8 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 		return cfg, fmt.Errorf("SOCKS5_PASS cannot exceed 255 bytes")
 	}
 
-	if cfg.SOCKS5Auth && cfg.SOCKS5User == "" {
-		return cfg, fmt.Errorf("SOCKS5_AUTH requires SOCKS5_USER")
+	if cfg.SOCKS5Auth && (cfg.SOCKS5User == "" || isLegacyDefaultSOCKS5Credential(cfg.SOCKS5User, cfg.SOCKS5Pass)) {
+		return cfg, fmt.Errorf("SOCKS5_AUTH requires a non-default SOCKS5_USER and SOCKS5_PASS to be set explicitly")
 	}
 
 	cfg.LocalDNSIP = defaultString(strings.TrimSpace(cfg.LocalDNSIP), "127.0.0.1")
@@ -1184,4 +1184,15 @@ func clampFloat(value float64, minValue float64, maxValue float64) float64 {
 		return maxValue
 	}
 	return value
+}
+
+// isLegacyDefaultSOCKS5Credential reports whether the pair is one of the
+// previously shipped hard-coded defaults. Those values are public knowledge,
+// so enabling auth with them would be no authentication at all.
+func isLegacyDefaultSOCKS5Credential(user, pass string) bool {
+	switch user + "\x00" + pass {
+	case "master_dns_vpn\x00master_dns_vpn", "admin\x00123456", "admin\x00C0tt0n-C@ndy-Cl0ud!":
+		return true
+	}
+	return false
 }

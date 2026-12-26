@@ -23,7 +23,7 @@ var (
 
 const (
 	dnsHeaderSize     = 12
-	maxNameJumps      = 10
+	maxNameJumps      = 64
 	maxNameWireLength = 255
 )
 
@@ -219,6 +219,11 @@ func parseQuestions(data []byte, offset int, count int) ([]Question, int, error)
 		return nil, offset, nil
 	}
 
+	// Each question needs at least 5 wire bytes (root label + type + class);
+	// reject header counts the buffer cannot possibly contain before allocating.
+	if offset > len(data) || count > (len(data)-offset)/5 {
+		return nil, offset, ErrInvalidQuestion
+	}
 	questions := make([]Question, count)
 	for i := range count {
 		name, nextOffset, err := parseName(data, offset)
@@ -247,6 +252,11 @@ func parseResourceRecords(data []byte, offset int, count int) ([]ResourceRecord,
 		return nil, offset, nil
 	}
 
+	// Each record needs at least 11 wire bytes (root label + fixed fields);
+	// reject impossible header counts before allocating.
+	if offset > len(data) || count > (len(data)-offset)/11 {
+		return nil, offset, ErrInvalidAnswer
+	}
 	records := make([]ResourceRecord, count)
 	for i := range count {
 		name, nextOffset, err := parseName(data, offset)

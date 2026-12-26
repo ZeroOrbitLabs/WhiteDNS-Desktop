@@ -9,12 +9,14 @@
 //
 //  1. TLS_CERT_FILE + TLS_KEY_FILE      — a real cert; the best DPI disguise.
 //  2. ACME / Let's Encrypt for DOMAIN   — auto-obtained + renewed, needs :443.
-//  3. self-signed generated at startup  — so the server always boots.
+//  3. persistent self-signed on disk   — generated once, reused (0600).
 //
-// The tunnel payload is already AEAD-encrypted end to end, so this TLS layer is
-// about making the traffic look like ordinary encrypted DNS, not about payload
-// secrecy — hence the self-signed fallback is a safe last resort (the client
-// pins it or skips verification without ever exposing tunnel data).
+// This TLS layer makes traffic look like ordinary encrypted DNS. Payload
+// protection depends on the configured tunnel method: AEAD methods (3/4/5)
+// and negotiated encrypted downstream authenticate frames, but legacy
+// methods (0/1/2, auto-detect) do not give the same guarantee, so the
+// self-signed fallback is only a last resort — clients should pin the
+// persistent fingerprint below rather than skip verification.
 // ==============================================================================
 
 package udpserver
@@ -26,10 +28,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -57,9 +64,9 @@ func (s *Server) buildStreamTLSConfig() (*tls.Config, error) {
 	// Generate the fallback before configuring ACME. autocert obtains a
 	// certificate lazily during the first handshake, so a simple control-flow
 	// "fallback" after TLSConfig() can never run when issuance fails.
-	fallback, err := generateSelfSignedCert(s.cfg.Domain)
+	fallback, err := loadOrCreateSelfSignedCert(s.cfg.ConfigDir, s.cfg.Domain)
 	if err != nil {
-		return nil, fmt.Errorf("generate self-signed cert: %w", err)
+		return nil, fmt.Errorf("self-signed cert: %w", err)
 	}
 
 	// 2. ACME / Let's Encrypt for the tunnel domain(s). The TLS-ALPN-01 challenge
@@ -88,6 +95,11 @@ func (s *Server) buildStreamTLSConfig() (*tls.Config, error) {
 				// unavailable. Operators can observe the event and clients may pin
 				// the stable configured certificate for production deployments.
 				s.tlsHandshakeFailures.Add(1)
+				now := time.Now().Unix()
+				if last := s.tlsFallbackLogUnix.Load(); now-last >= 60 &&
+					s.tlsFallbackLogUnix.CompareAndSwap(last, now) {
+					s.log.Warnf("\U0001F513 <yellow>Encrypted-DNS TLS: ACME certificate unavailable (%v); falling back to persistent self-signed certificate — clients pinning the ACME cert will reject this</yellow>", getErr)
+				}
 				return &fallback, nil
 			}
 			s.log.Infof("\U0001F510 <green>Encrypted-DNS TLS: ACME/Let's Encrypt for <cyan>%s</cyan></green>", strings.Join(hosts, ", "))
@@ -96,7 +108,7 @@ func (s *Server) buildStreamTLSConfig() (*tls.Config, error) {
 	}
 
 	// 3. Self-signed fallback so the listener always starts.
-	s.log.Warnf("\U0001F513 <yellow>Encrypted-DNS TLS: self-signed certificate (clients must pin the fingerprint or skip verification; tunnel payload stays AEAD-encrypted regardless)</yellow>")
+	s.log.Warnf("\U0001F513 <yellow>Encrypted-DNS TLS: persistent self-signed certificate (clients must pin the fingerprint or skip verification)</yellow>")
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{fallback},
@@ -157,6 +169,95 @@ func acmeEligibleDomains(domains []string) []string {
 		out = append(out, d)
 	}
 	return out
+}
+
+// loadOrCreateSelfSignedCert persists the fallback identity so its
+// fingerprint is stable across restarts and pinnable. Files are 0600.
+// Existing malformed/partial material is an explicit error, never silently
+// overwritten (that would silently change the pinned identity).
+// selfSignedCertMu serializes identity load/generate in-process so the
+// key-only orphan check cannot race a concurrent writer in this process.
+// (Two server processes sharing one ConfigDir remains an operator error;
+// the O_EXCL writes still prevent silent identity overwrite there.)
+var selfSignedCertMu sync.Mutex
+
+func loadOrCreateSelfSignedCert(dir string, domains []string) (tls.Certificate, error) {
+	selfSignedCertMu.Lock()
+	defer selfSignedCertMu.Unlock()
+	if dir == "" {
+		dir = "."
+	}
+	certPath := filepath.Join(dir, "cottendns-selfsigned-cert.pem")
+	keyPath := filepath.Join(dir, "cottendns-selfsigned-key.pem")
+	certPEM, certErr := os.ReadFile(certPath)
+	keyPEM, keyErr := os.ReadFile(keyPath)
+	switch {
+	case certErr == nil && keyErr == nil:
+		cert, err := tls.X509KeyPair(certPEM, keyPEM)
+		if err != nil {
+			return tls.Certificate{}, fmt.Errorf("load persistent self-signed cert %s: %w", certPath, err)
+		}
+		if len(cert.Certificate) > 0 {
+			leaf, err := x509.ParseCertificate(cert.Certificate[0])
+			if err != nil {
+				return tls.Certificate{}, fmt.Errorf("parse persistent self-signed cert %s: %w", certPath, err)
+			}
+			cert.Leaf = leaf
+			if time.Now().After(leaf.NotAfter) {
+				return tls.Certificate{}, fmt.Errorf("persistent self-signed cert %s expired %s; remove it to regenerate", certPath, leaf.NotAfter.Format(time.RFC3339))
+			}
+		}
+		if err := os.Chmod(certPath, 0o600); err != nil {
+			return tls.Certificate{}, fmt.Errorf("chmod persistent self-signed cert: %w", err)
+		}
+		if err := os.Chmod(keyPath, 0o600); err != nil {
+			return tls.Certificate{}, fmt.Errorf("chmod persistent self-signed key: %w", err)
+		}
+		return cert, nil
+	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
+		// generate below
+	case errors.Is(certErr, os.ErrNotExist) && keyErr == nil:
+		// Crash between key and cert write: this identity was never served,
+		// so removing the orphan key and regenerating cannot break pinning.
+		if err := os.Remove(keyPath); err != nil {
+			return tls.Certificate{}, fmt.Errorf("remove orphan self-signed key: %w", err)
+		}
+	case errors.Is(certErr, os.ErrNotExist) || errors.Is(keyErr, os.ErrNotExist):
+		return tls.Certificate{}, fmt.Errorf("persistent self-signed material incomplete: cert=%v key=%v", certErr, keyErr)
+	default:
+		return tls.Certificate{}, fmt.Errorf("read persistent self-signed material: cert=%v key=%v", certErr, keyErr)
+	}
+	cert, err := generateSelfSignedCert(domains)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(cert.PrivateKey.(*ecdsa.PrivateKey))
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return tls.Certificate{}, err
+	}
+	writeExclusive := func(path string, pemBytes []byte) error {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(pemBytes); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	}
+	keyPEMOut := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	certPEMOut := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+	if err := writeExclusive(keyPath, keyPEMOut); err != nil {
+		return tls.Certificate{}, fmt.Errorf("write persistent self-signed key: %w", err)
+	}
+	if err := writeExclusive(certPath, certPEMOut); err != nil {
+		return tls.Certificate{}, fmt.Errorf("write persistent self-signed cert: %w", err)
+	}
+	return cert, nil
 }
 
 // generateSelfSignedCert mints an in-memory ECDSA P-256 certificate covering the

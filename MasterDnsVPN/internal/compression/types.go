@@ -21,7 +21,11 @@ const (
 	DefaultMinSize = 100
 
 	// maxDecompressedSize caps decompressed output to prevent decompression bombs.
-	maxDecompressedSize = 10 * 1024 * 1024 // 10 MB
+	// A single tunnel packet payload is bounded by the negotiated MTU
+	// (download MTU is clamped to at most 4096) and never legitimately
+	// exceeds one DNS message; 64 KiB is a generous ceiling that still
+	// stops decompression bombs from allocating megabytes per packet.
+	maxDecompressedSize = 64 * 1024
 )
 
 var ErrDecompressedTooLarge = errors.New("decompressed payload exceeds safety limit")

@@ -93,7 +93,7 @@ func isClosedStreamAwarePacketType(packetType uint8) bool {
 }
 
 func sessionResponseModeName(mode uint8) string {
-	if mode == mtuProbeModeBase64 {
+	if mode&mtuProbeModeBase64 != 0 {
 		return "BASE64"
 	}
 	return "RAW (Bytes)"
@@ -111,7 +111,7 @@ func buildCompressionMask(values []int) uint8 {
 }
 
 func parseMTUProbeBaseEncoding(mode uint8) (bool, bool) {
-	switch mode {
+	switch mode &^ 0x80 {
 	case mtuProbeModeRaw:
 		return false, true
 	case mtuProbeModeBase64:

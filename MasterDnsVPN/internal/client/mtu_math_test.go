@@ -42,8 +42,8 @@ func TestBuildMTUProbePayloadWritesModeAndProbeCodeWithoutFillingTail(t *testing
 	if len(payload) != 16 {
 		t.Fatalf("unexpected payload length: got=%d want=%d", len(payload), 16)
 	}
-	if payload[0] != mtuProbeRawResponse {
-		t.Fatalf("unexpected mode byte: got=%d want=%d", payload[0], mtuProbeRawResponse)
+	if payload[0] != mtuProbeRawResponse|0x80 { // raw + downstream-encrypted flag (method 1 test client)
+		t.Fatalf("unexpected mode byte: got=%d want=%d", payload[0], mtuProbeRawResponse|0x80)
 	}
 	if got := binary.BigEndian.Uint32(payload[1 : 1+mtuProbeCodeLength]); got != code {
 		t.Fatalf("unexpected probe code in payload: got=%d want=%d", got, code)

@@ -38,12 +38,13 @@ type Stream_server struct {
 	LastActivity time.Time
 	CloseTime    time.Time
 
-	UpstreamConn io.ReadWriteCloser
-	TargetHost   string
-	TargetPort   uint16
-	Connected    bool
-	onClosed     func(uint16, time.Time, string)
-	log          arq.Logger
+	UpstreamConn       io.ReadWriteCloser
+	TargetHost         string
+	TargetPort         uint16
+	Connected          bool
+	onClosed           func(uint16, time.Time, string)
+	globalSlotReserved bool
+	log                arq.Logger
 
 	// Forward error correction (download direction, opt-in). When fecEnc is
 	// non-nil, STREAM_DATA/RESEND popped for this stream are diverted into the

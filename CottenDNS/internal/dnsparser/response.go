@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // CottenDNS
 // Author: tajirax
 // Github: https://github.com/TaJirax/CottenDns
@@ -171,7 +171,7 @@ func BuildAuthoritativeNoDataFromLite(request []byte, parsed LitePacket, zone st
 	soa = binary.BigEndian.AppendUint16(soa, 2+13+20)
 	soa = binary.BigEndian.AppendUint16(soa, ownerPtr) // MNAME = zone
 	soa = append(soa, 10, 'h', 'o', 's', 't', 'm', 'a', 's', 't', 'e', 'r')
-	soa = binary.BigEndian.AppendUint16(soa, ownerPtr) // RNAME = hostmaster.zone
+	soa = binary.BigEndian.AppendUint16(soa, ownerPtr)    // RNAME = hostmaster.zone
 	for _, v := range [5]uint32{1, 3600, 600, 86400, 0} { // serial, refresh, retry, expire, minimum
 		soa = binary.BigEndian.AppendUint32(soa, v)
 	}
@@ -419,7 +419,7 @@ func extractRawOPTRecords(data []byte, offset int, count int) ([][]byte, int, in
 		return nil, 0, offset, nil
 	}
 
-	records := make([][]byte, 0, count)
+	records := make([][]byte, 0, min(count, max(0, (len(data)-offset)/11)))
 	recordsLen := 0
 	for range count {
 		recordStart := offset
@@ -453,6 +453,7 @@ func extractRawOPTRecords(data []byte, offset int, count int) ([][]byte, int, in
 
 func skipName(data []byte, offset int) (int, error) {
 	dataLen := len(data)
+	wireLen := 1 // root terminator
 	for {
 		if offset >= dataLen {
 			return offset, ErrInvalidName
@@ -467,13 +468,17 @@ func skipName(data []byte, offset int) (int, error) {
 			if offset+1 >= dataLen {
 				return offset, ErrInvalidName
 			}
+			ptr := int(binary.BigEndian.Uint16(data[offset:offset+2]) & 0x3FFF)
+			if ptr < dnsHeaderSize || ptr >= offset || ptr >= dataLen {
+				return offset, ErrInvalidName
+			}
 			return offset + 2, nil
 		}
 
-		if length > 63 {
+		if length > 63 || wireLen+length+1 > maxNameWireLength {
 			return offset, ErrInvalidName
 		}
-
+		wireLen += length + 1
 		offset += length + 1
 	}
 }

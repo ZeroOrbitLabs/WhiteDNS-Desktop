@@ -10,11 +10,13 @@ package security
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -150,17 +152,22 @@ func NewCodecFromConfig(cfg config.ServerConfig, rawKey string) (*Codec, error) 
 // AllMethods lists every supported encryption method id, in ascending order.
 var AllMethods = []int{0, 1, 2, 3, 4, 5}
 
-// AutoDetectMethods returns the safe compatibility set for a server. Method 0
-// has no keying at all, so silently enabling it beside an encrypted configured
-// method would let anyone manufacture apparently valid tunnel frames. Keyed
-// legacy methods remain available for existing clients, and all AEAD methods
-// remain available for clients that upgrade encryption without a server edit.
+// AutoDetectMethods returns the compatibility set for a server. It never
+// accepts a method weaker than the configured one: an AEAD-configured server
+// (3/4/5) accepts only AEAD methods, so a client cannot downgrade it to
+// XOR/ChaCha20/none. A server explicitly configured for a legacy keyed method
+// (1/2) also accepts AEAD so its clients can upgrade without a server edit,
+// but never the other legacy method or none. Method 0 (no keying) is accepted
+// only when explicitly configured.
 func AutoDetectMethods(configured int) []int {
-	methods := []int{1, 2, 3, 4, 5}
-	if configured == 0 {
-		return append([]int{0}, methods...)
+	switch {
+	case configured >= 3:
+		return []int{3, 4, 5}
+	case configured == 1 || configured == 2:
+		return []int{configured, 3, 4, 5}
+	default:
+		return []int{0, 1, 2, 3, 4, 5}
 	}
-	return methods
 }
 
 // IsAuthenticatedMethod reports whether the method provides authenticated
@@ -491,10 +498,32 @@ func newAESGCM(key []byte) (cipher.AEAD, error) {
 	return aead, nil
 }
 
-func deriveKey(method int, rawKey string) []byte {
-	bKey := []byte(rawKey)
-	targetLen := requiredDerivedKeyLength(method)
+// newKeyHexLength is the hex-text length of a freshly generated key for a
+// method: twice the derived-key byte length, so the text carries the full
+// entropy of the target key size (the old generator emitted one hex char per
+// target byte, i.e. half the entropy).
+func newKeyHexLength(method int) int {
+	return requiredDerivedKeyLength(method) * 2
+}
 
+// deriveKey maps the shared raw key text to cipher key bytes.
+//
+// Fresh keys (hex text of exactly newKeyHexLength) are hex-decoded and run
+// through HKDF-SHA256 with a per-method domain-separation info string, so the
+// same text used under two methods yields unrelated keys and the full entropy
+// reaches the cipher. Legacy keys (any other length, or non-hex text) keep the
+// exact historical derivation so existing client/server pairs keep working.
+func deriveKey(method int, rawKey string) []byte {
+	targetLen := requiredDerivedKeyLength(method)
+	if len(rawKey) == newKeyHexLength(method) {
+		if secret, err := hex.DecodeString(rawKey); err == nil && len(secret) == targetLen {
+			key, err := hkdf.Key(sha256.New, secret, nil, fmt.Sprintf("WhiteDNS key derivation v2 method %d", method), targetLen)
+			if err == nil {
+				return key
+			}
+		}
+	}
+	bKey := []byte(rawKey)
 	switch method {
 	case 2, 5:
 		sum := sha256.Sum256(bKey)

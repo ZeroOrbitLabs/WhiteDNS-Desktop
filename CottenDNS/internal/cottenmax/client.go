@@ -3,6 +3,7 @@ package cottenmax
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -45,9 +46,10 @@ type ClientConfig struct {
 }
 
 type Client struct {
-	engine   *soar.Client
-	secret   string
-	failover *domainFailover
+	engine    *soar.Client
+	secret    string
+	sessionID string
+	failover  *domainFailover
 }
 
 func NewClient(cfg ClientConfig) (*Client, error) {
@@ -125,7 +127,9 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &Client{engine: engine, secret: cfg.Secret}
+	sessionBytes := make([]byte, 16)
+	_, _ = rand.Read(sessionBytes)
+	client := &Client{engine: engine, secret: cfg.Secret, sessionID: base64.RawURLEncoding.EncodeToString(sessionBytes)}
 	if len(domains) > 1 {
 		client.failover = newDomainFailover(domains, cfg.FailoverAfter, engineCfg, engine, cfg.DiscoveryForDomain)
 	}
@@ -146,7 +150,7 @@ func (c *Client) DialStream(ctx context.Context, target string) (net.Conn, error
 }
 
 func (c *Client) dial(ctx context.Context, target string, confirmed bool) (net.Conn, error) {
-	signed := signTarget(c.secret, target)
+	signed := signTarget(c.secret, c.sessionID, target)
 	if len(signed) > 255 {
 		return nil, fmt.Errorf("cottenmax: destination descriptor exceeds 255 bytes")
 	}

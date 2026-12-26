@@ -344,6 +344,9 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 	if cfg.BaseEncodeData {
 		responseMode = mtuProbeBase64Reply
 	}
+	if codec != nil && codec.Method() != 0 {
+		responseMode |= security.DownstreamEncryptedFlag
+	}
 
 	c := &Client{
 		cfg:                 cfg,

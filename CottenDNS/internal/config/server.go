@@ -357,8 +357,8 @@ func defaultServerConfig() ServerConfig {
 		DNSCacheTTLSeconds:                300.0,
 		UseExternalSOCKS5:                 false,
 		SOCKS5Auth:                        false,
-		SOCKS5User:                        "admin",
-		SOCKS5Pass:                        "C0tt0n-C@ndy-Cl0ud!",
+		SOCKS5User:                        "",
+		SOCKS5Pass:                        "",
 		ForwardIP:                         "",
 		ForwardPort:                       1080,
 		Domain:                            nil,
@@ -367,7 +367,7 @@ func defaultServerConfig() ServerConfig {
 		SupportedDownloadCompressionTypes: []int{0, 1, 2, 3},
 		ARecordDataDelivery:               true,
 		AAAARecordDataDelivery:            true,
-		DataEncryptionMethod:              3,
+		DataEncryptionMethod:              5,
 		EncryptionAutoDetect:              true,
 		FECAutoEnabled:                    true,
 		FECAutoLossThreshold:              0.3,
@@ -554,7 +554,7 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 	cfg.MaxAllowedClientRxTxWorkers = clampOptionalServerInt(cfg.MaxAllowedClientRxTxWorkers, 1, 255)
 	cfg.MinAllowedClientPingAggressiveInterval = clampOptionalServerFloat(cfg.MinAllowedClientPingAggressiveInterval, 0.05, 1.0)
 	cfg.MaxAllowedClientPacketsPerBatch = clampOptionalServerInt(cfg.MaxAllowedClientPacketsPerBatch, 1, 255)
-	cfg.MaxAllowedClientARQWindowSize = clampOptionalServerInt(cfg.MaxAllowedClientARQWindowSize, 1, 65535)
+	cfg.MaxAllowedClientARQWindowSize = clampOptionalServerInt(cfg.MaxAllowedClientARQWindowSize, 1, 16000)
 	cfg.MaxAllowedClientARQDataNackMaxGap = clampOptionalServerInt(cfg.MaxAllowedClientARQDataNackMaxGap, 1, 255)
 	cfg.MinAllowedClientCompressionMinSize = clampOptionalServerInt(cfg.MinAllowedClientCompressionMinSize, 1, 65535)
 	cfg.MinAllowedClientARQInitialRTOSeconds = clampOptionalServerFloat(cfg.MinAllowedClientARQInitialRTOSeconds, 0.05, 1.0)
@@ -676,8 +676,8 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 		return cfg, fmt.Errorf("SOCKS5_PASS cannot exceed 255 bytes")
 	}
 
-	if cfg.SOCKS5Auth && (cfg.SOCKS5User == "" || cfg.SOCKS5Pass == "") {
-		return cfg, fmt.Errorf("SOCKS5_AUTH requires both SOCKS5_USER and SOCKS5_PASS")
+	if cfg.SOCKS5Auth && (cfg.SOCKS5User == "" || cfg.SOCKS5Pass == "" || isLegacyDefaultSOCKS5Credential(cfg.SOCKS5User, cfg.SOCKS5Pass)) {
+		return cfg, fmt.Errorf("SOCKS5_AUTH requires a non-default SOCKS5_USER and SOCKS5_PASS to be set explicitly")
 	}
 
 	if cfg.UseExternalSOCKS5 {
@@ -747,7 +747,7 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 	cfg.SupportedDownloadCompressionTypes = normalizeCompressionTypeList(cfg.SupportedDownloadCompressionTypes)
 
 	if cfg.DataEncryptionMethod < 0 || cfg.DataEncryptionMethod > 5 {
-		cfg.DataEncryptionMethod = 3
+		cfg.DataEncryptionMethod = 5
 	}
 
 	if cfg.EncryptionKeyFile == "" {

@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -17,7 +17,6 @@ import (
 	"net"
 	"time"
 
-	"stormdns-go/internal/dnsparser"
 	VpnProto "stormdns-go/internal/vpnproto"
 )
 
@@ -293,7 +292,7 @@ func (c *Client) exchangeDNSOverConnection(conn Connection, query []byte, timeou
 
 	c.putUDPConn(conn.ResolverLabel, udpConn)
 
-	packet, err := dnsparser.ExtractVPNResponse(response, c.responseMode == mtuProbeBase64Reply)
+	packet, err := c.extractVPNResponse(response, c.responseMode&mtuProbeBase64Reply != 0)
 	if err != nil {
 		return VpnProto.Packet{}, err
 	}

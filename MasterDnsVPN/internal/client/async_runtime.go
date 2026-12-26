@@ -920,7 +920,7 @@ func (c *Client) handleInboundPacket(data []byte, addr *net.UDPAddr, localAddr s
 	// c.log.Debugf("Inbound packet from %v (%d bytes)", addr, len(data))
 
 	// 1. Extract VPN Packet from DNS Response
-	vpnPacket, err := DnsParser.ExtractVPNResponse(data, c.responseMode == mtuProbeBase64Reply)
+	vpnPacket, err := c.extractVPNResponse(data, c.responseMode&mtuProbeBase64Reply != 0)
 	if err != nil {
 		if errors.Is(err, DnsParser.ErrTXTAnswerMissing) {
 			receivedAt := time.Now()
@@ -945,6 +945,10 @@ func (c *Client) handleInboundPacket(data []byte, addr *net.UDPAddr, localAddr s
 			return
 		}
 		// c.log.Debugf("\U0001F6A8 <red>Failed to parse VPN packet from DNS response: %v from %v</red>", err, addr)
+		return
+	}
+
+	if !c.acceptsSessionResponse(vpnPacket) {
 		return
 	}
 

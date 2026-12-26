@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -74,14 +74,28 @@ func (s *Server) dialSOCKSStreamTargetContext(ctx context.Context, host string, 
 		}
 	}
 
-	if err := validateSOCKSTargetHost(host); err != nil {
+	ips, err := resolveValidatedSOCKSTarget(ctx, host)
+	if err != nil {
 		return nil, err
 	}
 
 	if !s.useExternalSOCKS5 || len(targetPayload) == 0 {
-		return s.dialTCPTargetContext(ctx, net.JoinHostPort(host, strconv.Itoa(int(port))))
+		var lastErr error
+		for _, ip := range ips {
+			conn, dialErr := s.dialTCPTargetContext(ctx, net.JoinHostPort(ip.String(), strconv.Itoa(int(port))))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+			if ctx != nil && ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
 	}
-	return s.dialExternalSOCKS5TargetContext(ctx, targetPayload)
+	// Hand the external proxy a validated IP literal, never the hostname:
+	// otherwise the proxy's own resolution could land on a private address.
+	return s.dialExternalSOCKS5TargetContext(ctx, socksTargetPayloadForIP(ips[0], port))
 }
 
 func validateSOCKSTargetHost(host string) error {
@@ -111,15 +125,119 @@ func validateSOCKSTargetHost(host string) error {
 	}
 
 	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 0 {
+			return &blockedSOCKSTargetError{host: host}
+		}
 		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
 			return &blockedSOCKSTargetError{host: host}
 		}
 		if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
 			return &blockedSOCKSTargetError{host: host}
 		}
+	} else if v6 := ip.To16(); v6 != nil {
+		// IPv4-embedded IPv6 forms can reach an embedded IPv4 destination
+		// through NAT64/6to4/compatible translation even though the outer
+		// address classifies as global unicast. Validate the embedded
+		// address with the same policy; reject translation prefixes whose
+		// embedded form is not plainly extractable.
+		var embedded net.IP
+		switch {
+		case v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xff && v6[3] == 0x9b && v6[4] == 0 && v6[5] == 0:
+			embedded = net.IPv4(v6[12], v6[13], v6[14], v6[15]) // 64:ff9b::/96 NAT64
+		case v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xff && v6[3] == 0x9b && v6[4] == 0x00 && v6[5] == 0x01:
+			return &blockedSOCKSTargetError{host: host} // 64:ff9b:1::/48 local NAT64
+		case v6[0] == 0x20 && v6[1] == 0x02:
+			embedded = net.IPv4(v6[2], v6[3], v6[4], v6[5]) // 2002::/16 6to4
+		case isZeroBytes(v6[:12]):
+			embedded = net.IPv4(v6[12], v6[13], v6[14], v6[15]) // ::/96 compatible
+		}
+		if embedded != nil {
+			if err := validateSOCKSTargetHost(embedded.String()); err != nil {
+				return &blockedSOCKSTargetError{host: host}
+			}
+			// Even a public embedded address is a translation path, not a
+			// direct destination; do not let SOCKS targets use it.
+			return &blockedSOCKSTargetError{host: host}
+		}
 	}
 
 	return nil
+}
+
+func isZeroBytes(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// socksLookupIP resolves a target hostname. It is a variable so tests can
+// stub DNS without network access.
+var socksLookupIP = func(ctx context.Context, host string) ([]net.IP, error) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+// resolveValidatedSOCKSTarget resolves host and validates EVERY resulting
+// IP against the SSRF policy (no private/loopback/link-local/metadata/
+// CGNAT/benchmark ranges). If any answer is non-public the whole target is
+// rejected, and callers dial a returned IP literal, so DNS rebinding
+// between validation and dial cannot redirect the connection inward.
+func resolveValidatedSOCKSTarget(ctx context.Context, host string) ([]net.IP, error) {
+	if err := validateSOCKSTargetHost(host); err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(host)
+	if ip := net.ParseIP(trimmed); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := socksLookupIP(lookupCtx, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, &blockedSOCKSTargetError{host: host}
+	}
+	for _, ip := range ips {
+		if err := validateSOCKSTargetHost(ip.String()); err != nil {
+			return nil, &blockedSOCKSTargetError{host: host}
+		}
+	}
+	return ips, nil
+}
+
+// socksTargetPayloadForIP rebuilds a SOCKS5 target payload (ATYP+addr+port)
+// for a validated IP literal, so an external SOCKS5 proxy dials exactly the
+// address that was validated instead of resolving the hostname itself.
+func socksTargetPayloadForIP(ip net.IP, port uint16) []byte {
+	if v4 := ip.To4(); v4 != nil {
+		payload := make([]byte, 1+4+2)
+		payload[0] = 0x01
+		copy(payload[1:5], v4)
+		payload[5] = byte(port >> 8)
+		payload[6] = byte(port)
+		return payload
+	}
+	payload := make([]byte, 1+16+2)
+	payload[0] = 0x04
+	copy(payload[1:17], ip.To16())
+	payload[17] = byte(port >> 8)
+	payload[18] = byte(port)
+	return payload
 }
 
 func (s *Server) dialTCPTarget(address string) (net.Conn, error) {

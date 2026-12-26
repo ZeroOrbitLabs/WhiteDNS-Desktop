@@ -129,7 +129,7 @@ func defaultServerConfig() ServerConfig {
 		DNSRequestWorkers:                 8,
 		DeferredSessionWorkers:            4,
 		DeferredSessionQueueLimit:         4096,
-		MaxPacketSize:                     65535,
+		MaxPacketSize:                     4096,
 		DropLogIntervalSecs:               2.0,
 		InvalidCookieWindowSecs:           2.0,
 		InvalidCookieErrorThreshold:       10,
@@ -154,15 +154,15 @@ func defaultServerConfig() ServerConfig {
 		DNSCacheTTLSeconds:                300.0,
 		UseExternalSOCKS5:                 false,
 		SOCKS5Auth:                        false,
-		SOCKS5User:                        "admin",
-		SOCKS5Pass:                        "123456",
+		SOCKS5User:                        "",
+		SOCKS5Pass:                        "",
 		ForwardIP:                         "",
 		ForwardPort:                       1080,
 		Domain:                            nil,
 		MinVPNLabelLength:                 3,
 		SupportedUploadCompressionTypes:   []int{0, 1, 2, 3},
 		SupportedDownloadCompressionTypes: []int{0, 1, 2, 3},
-		DataEncryptionMethod:              1,
+		DataEncryptionMethod:              5,
 		EncryptionKeyFile:                 "encrypt_key.txt",
 		LogLevel:                          "INFO",
 		ARQWindowSize:                     800,
@@ -352,9 +352,11 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 		cfg.DeferredSessionQueueLimit = 14336
 	}
 
-	if cfg.MaxPacketSize <= 0 {
-		cfg.MaxPacketSize = 65535
-	}
+	// Upstream data lives in a DNS QNAME (<=255 wire bytes); 4096 leaves
+	// generous EDNS/additional headroom. Clamping also bounds worst-case
+	// ingress queue memory: 16384 queued requests x 4096 bytes = 64 MiB
+	// (previously 16384 x 65535, about 1 GiB of backing buffers).
+	cfg.MaxPacketSize = clampInt(defaultIntBelow(cfg.MaxPacketSize, 1, 4096), 512, 4096)
 
 	if cfg.DropLogIntervalSecs <= 0 {
 		cfg.DropLogIntervalSecs = 2.0
@@ -438,8 +440,8 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 		return cfg, fmt.Errorf("SOCKS5_PASS cannot exceed 255 bytes")
 	}
 
-	if cfg.SOCKS5Auth && (cfg.SOCKS5User == "" || cfg.SOCKS5Pass == "") {
-		return cfg, fmt.Errorf("SOCKS5_AUTH requires both SOCKS5_USER and SOCKS5_PASS")
+	if cfg.SOCKS5Auth && (cfg.SOCKS5User == "" || cfg.SOCKS5Pass == "" || isLegacyDefaultSOCKS5Credential(cfg.SOCKS5User, cfg.SOCKS5Pass)) {
+		return cfg, fmt.Errorf("SOCKS5_AUTH requires a non-default SOCKS5_USER and SOCKS5_PASS to be set explicitly")
 	}
 
 	if cfg.UseExternalSOCKS5 {
@@ -459,7 +461,7 @@ func finalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
 	cfg.SupportedDownloadCompressionTypes = normalizeCompressionTypeList(cfg.SupportedDownloadCompressionTypes)
 
 	if cfg.DataEncryptionMethod < 0 || cfg.DataEncryptionMethod > 5 {
-		cfg.DataEncryptionMethod = 1
+		cfg.DataEncryptionMethod = 5
 	}
 
 	if cfg.EncryptionKeyFile == "" {
@@ -613,7 +615,7 @@ func (c ServerConfig) EffectiveDeferredSessionQueueLimit() int {
 
 func (c ServerConfig) EffectiveMaxConcurrentRequests() int {
 	recommended := max(c.EffectiveUDPReaders()*c.EffectiveDNSRequestWorkers()*512, 4096)
-	return clampInt(max(c.MaxConcurrentRequests, recommended), 1024, 131072)
+	return clampInt(max(c.MaxConcurrentRequests, recommended), 1024, 16384)
 }
 
 func (c ServerConfig) EffectiveMaxPacketsPerBatch() int {

@@ -94,7 +94,7 @@ func (c *Client) initializeSessionRequest() error {
 	// The server answers in the reply mode this init asked for. The racers must
 	// not read c.responseMode: the first accepted answer sets it while the other
 	// racers are still reading theirs, and a session reset clears it.
-	base64Reply := initPayload[0] == mtuProbeBase64Reply
+	base64Reply := initPayload[0]&mtuProbeBase64Reply != 0
 
 	// Intra-Resolver Racing: Send 3 parallel requests to the same selected resolver.
 	// We staggered each attempt by 100ms.
@@ -354,15 +354,13 @@ func (c *Client) buildSessionInitPayload() ([]byte, bool, [4]byte, error) {
 	copy(verifyCode[:], randomPart)
 
 	payload := make([]byte, sessionInitPayloadSize)
-	if c.cfg.BaseEncodeData {
-		payload[0] = mtuProbeBase64Reply
-	}
+	payload[0] = c.configuredResponseMode()
 	payload[1] = compression.PackPair(c.uploadCompression, c.downloadCompression)
 	mtuState := c.mtuStateSnapshot()
 	binary.BigEndian.PutUint16(payload[2:4], uint16(mtuState.UploadMTU))
 	binary.BigEndian.PutUint16(payload[4:6], uint16(mtuState.DownloadMTU))
 	copy(payload[6:10], verifyCode[:])
-	return payload, payload[0] == mtuProbeBase64Reply, verifyCode, nil
+	return payload, payload[0]&mtuProbeBase64Reply != 0, verifyCode, nil
 }
 
 func (c *Client) nextSessionInitAttempt() (Connection, []byte, [4]byte, error) {

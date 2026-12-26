@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -34,12 +34,13 @@ type Stream_server struct {
 	LastActivity time.Time
 	CloseTime    time.Time
 
-	UpstreamConn io.ReadWriteCloser
-	TargetHost   string
-	TargetPort   uint16
-	Connected    bool
-	onClosed     func(uint16, time.Time, string)
-	log          arq.Logger
+	UpstreamConn       io.ReadWriteCloser
+	TargetHost         string
+	TargetPort         uint16
+	Connected          bool
+	onClosed           func(uint16, time.Time, string)
+	globalSlotReserved bool
+	log                arq.Logger
 }
 
 func NewStreamServer(streamID uint16, sessionID uint8, arqConfig arq.Config, localConn io.ReadWriteCloser, mtu int, queueInitialCapacity int, logger arq.Logger) *Stream_server {

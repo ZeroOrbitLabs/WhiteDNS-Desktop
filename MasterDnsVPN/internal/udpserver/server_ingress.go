@@ -18,7 +18,7 @@ import (
 	VpnProto "masterdnsvpn-go/internal/vpnproto"
 )
 
-func (s *Server) handlePacket(packet []byte) []byte {
+func (s *Server) handlePacket(packet []byte, sourceIP ...string) []byte {
 	parsed, err := DnsParser.ParseDNSRequestLite(packet)
 	if err != nil {
 		if errors.Is(err, DnsParser.ErrNotDNSRequest) || errors.Is(err, DnsParser.ErrPacketTooShort) {
@@ -28,10 +28,10 @@ func (s *Server) handlePacket(packet []byte) []byte {
 		return s.buildNoDataResponseLogged(packet, "request-parse-failed")
 	}
 
-	return s.handleParsedPacket(packet, parsed, nil)
+	return s.handleParsedPacket(packet, parsed, nil, sourceIP...)
 }
 
-func (s *Server) handleParsedPacket(packet []byte, parsed DnsParser.LitePacket, err error) []byte {
+func (s *Server) handleParsedPacket(packet []byte, parsed DnsParser.LitePacket, err error, sourceIP ...string) []byte {
 	if err != nil || parsed.Header.QR != 0 {
 		return nil
 	}
@@ -43,7 +43,7 @@ func (s *Server) handleParsedPacket(packet []byte, parsed DnsParser.LitePacket, 
 	decision := s.domainMatcher.Match(parsed)
 	switch decision.Action {
 	case domainMatcher.ActionProcess:
-		response := s.handleTunnelCandidate(packet, parsed, decision)
+		response := s.handleTunnelCandidate(packet, parsed, decision, sourceIP...)
 		if response != nil {
 			return response
 		}
@@ -60,11 +60,31 @@ func (s *Server) handleParsedPacket(packet []byte, parsed DnsParser.LitePacket, 
 		return s.buildNoDataResponseLiteLogged(packet, parsed, "domain-match-unknown-action")
 	}
 }
-func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacket, decision domainMatcher.Decision) []byte {
-	vpnPacket, err := VpnProto.ParseInflatedFromLabels(decision.Labels, s.codec)
+func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacket, decision domainMatcher.Decision, sourceIP ...string) []byte {
+	// Parse without inflating: decompression happens only after the packet
+	// is tied to a validated session (post-session) or passes the strict
+	// pre-session shape bound below, so unauthenticated senders cannot make
+	// the server expand compressed payloads at will.
+	vpnPacket, err := VpnProto.ParseFromLabels(decision.Labels, s.codec)
 	if err != nil {
 		return s.buildNoDataResponseLiteLogged(packet, parsed, "vpn-proto-parse-failed")
 	}
+
+	if isPreSessionRequestType(vpnPacket.PacketType) {
+		source := ""
+		if len(sourceIP) > 0 {
+			source = sourceIP[0]
+		}
+		if !s.preSessionLimiter.allow(source, time.Now()) {
+			return nil
+		}
+	}
+	return s.handleReplayProtectedPacket(packet, parsed, decision, vpnPacket, func() []byte {
+		return s.dispatchTunnelCandidate(packet, parsed, decision, vpnPacket)
+	})
+}
+
+func (s *Server) dispatchTunnelCandidate(packet []byte, parsed DnsParser.LitePacket, decision domainMatcher.Decision, vpnPacket VpnProto.Packet) []byte {
 
 	if vpnPacket.PacketType == Enums.PACKET_SESSION_CLOSE {
 		s.handleSessionCloseNotice(vpnPacket, time.Now())
@@ -76,6 +96,11 @@ func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacke
 		if !validation.ok {
 			return validation.response
 		}
+		inflated, inflateErr := VpnProto.InflatePayload(vpnPacket)
+		if inflateErr != nil {
+			return s.buildNoDataResponseLiteLogged(packet, parsed, "vpn-proto-inflate-failed")
+		}
+		vpnPacket = inflated
 
 		if !s.handlePostSessionPacket(vpnPacket, validation.record) {
 			return s.buildNoDataResponseLiteLogged(packet, parsed, fmt.Sprintf("post-session-unhandled-%s", Enums.PacketTypeName(vpnPacket.PacketType)))
@@ -83,6 +108,15 @@ func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacke
 
 		return s.serveQueuedOrPong(packet, decision.RequestName, validation.record, time.Now())
 	}
+
+	if len(vpnPacket.Payload) > 1024 {
+		return s.buildNoDataResponseLiteLogged(packet, parsed, "pre-session-payload-too-large")
+	}
+	inflated, inflateErr := VpnProto.InflatePayload(vpnPacket)
+	if inflateErr != nil {
+		return s.buildNoDataResponseLiteLogged(packet, parsed, "vpn-proto-inflate-failed")
+	}
+	vpnPacket = inflated
 
 	switch vpnPacket.PacketType {
 	case Enums.PACKET_MTU_UP_REQ:

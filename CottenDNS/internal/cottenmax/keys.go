@@ -12,7 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const Label = "cottenmax-v1"
@@ -66,24 +69,95 @@ func LoadKey(path string) (ed25519.PrivateKey, error) {
 }
 
 // The public signing key authenticates the server; it is not an access token.
-// Retain shared-secret access control with a destination-bound MAC inside the
-// encrypted stream-open descriptor (23 bytes once per stream).
-func targetTag(secret, target string) []byte {
+// Shared-secret access control is a destination-bound MAC inside the
+// encrypted stream-open descriptor. The descriptor is bound to one client
+// instance (session ID), carries a random nonce and expires after
+// admissionTTL, so a leaked descriptor cannot be reused indefinitely or
+// replayed more than admissionMaxUses times (domain failover may present
+// the same descriptor to a few zones of the same server).
+const (
+	admissionTTL     = 5 * time.Minute
+	admissionMaxUses = 4
+	admissionMaxSeen = 65536
+)
+
+func targetTag(secret, bound string) []byte {
 	h := hmac.New(sha256.New, []byte(secret))
-	h.Write([]byte("CottenMax stream admission v1\x00"))
-	h.Write([]byte(target))
+	h.Write([]byte("CottenMax stream admission v2\x00"))
+	h.Write([]byte(bound))
 	return h.Sum(nil)[:16]
 }
 
-func signTarget(secret, target string) string {
-	return base64.RawURLEncoding.EncodeToString(targetTag(secret, target)) + "@" + target
+func signTarget(secret, sessionID, target string) string {
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		// rand failure is catastrophic; a zero nonce still expires, and the
+		// server use-count cache bounds replay.
+		clear(nonce)
+	}
+	bound := strconv.FormatInt(time.Now().Add(admissionTTL).Unix(), 10) + "~" +
+		base64.RawURLEncoding.EncodeToString(nonce) + "~" + sessionID + "~" + target
+	return base64.RawURLEncoding.EncodeToString(targetTag(secret, bound)) + "@" + bound
 }
 
-func verifyTarget(secret, signed string) (string, error) {
-	tagText, target, ok := strings.Cut(signed, "@")
+// verifyTarget returns the target plus the nonce/expiry for replay accounting.
+func verifyTarget(secret, signed string) (string, string, time.Time, error) {
+	tagText, bound, ok := strings.Cut(signed, "@")
 	tag, err := base64.RawURLEncoding.DecodeString(tagText)
-	if !ok || err != nil || !hmac.Equal(tag, targetTag(secret, target)) {
-		return "", errors.New("cottenmax: stream admission failed")
+	if !ok || err != nil || !hmac.Equal(tag, targetTag(secret, bound)) {
+		return "", "", time.Time{}, errors.New("cottenmax: stream admission failed")
 	}
-	return target, nil
+	parts := strings.SplitN(bound, "~", 4)
+	if len(parts) != 4 || parts[2] == "" || parts[3] == "" {
+		return "", "", time.Time{}, errors.New("cottenmax: stream admission failed")
+	}
+	expiryUnix, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return "", "", time.Time{}, errors.New("cottenmax: stream admission failed")
+	}
+	expiry := time.Unix(expiryUnix, 0)
+	now := time.Now()
+	if now.After(expiry) || expiry.After(now.Add(2*admissionTTL)) {
+		return "", "", time.Time{}, errors.New("cottenmax: stream admission expired")
+	}
+	return parts[3], parts[1], expiry, nil
+}
+
+// admissionCache bounds descriptor replay: each nonce may be presented at
+// most admissionMaxUses times before its expiry.
+type admissionCache struct {
+	mu   sync.Mutex
+	seen map[string]admissionUse
+}
+
+type admissionUse struct {
+	uses   int
+	expiry time.Time
+}
+
+func (c *admissionCache) allow(nonce string, expiry time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil {
+		c.seen = make(map[string]admissionUse)
+	}
+	now := time.Now()
+	if len(c.seen) >= admissionMaxSeen {
+		for k, v := range c.seen {
+			if now.After(v.expiry) {
+				delete(c.seen, k)
+			}
+		}
+		if len(c.seen) >= admissionMaxSeen {
+			return false
+		}
+	}
+	use := c.seen[nonce]
+	if use.uses >= admissionMaxUses {
+		return false
+	}
+	use.uses++
+	use.expiry = expiry
+	c.seen[nonce] = use
+	return true
 }

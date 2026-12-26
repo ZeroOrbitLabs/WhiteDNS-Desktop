@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -392,28 +392,50 @@ func (s *Server) queryOneUpstream(upstream string, rawQuery []byte, timeout time
 	}
 
 	buffer := s.dnsUpstreamBufferPool.Get().([]byte)
-	n, readErr := conn.Read(buffer)
-	_ = conn.Close()
-
-	if readErr != nil || n == 0 {
-		s.dnsUpstreamBufferPool.Put(buffer)
-		if readErr == nil {
-			return nil, ErrInvalidDNSUpstream
+	defer s.dnsUpstreamBufferPool.Put(buffer)
+	defer conn.Close()
+	for {
+		n, readErr := conn.Read(buffer)
+		if readErr != nil {
+			return nil, readErr
 		}
-		return nil, readErr
-	}
-
-	if len(rawQuery) >= 2 && n >= 2 {
-		if buffer[0] != rawQuery[0] || buffer[1] != rawQuery[1] {
-			s.dnsUpstreamBufferPool.Put(buffer)
-			return nil, ErrInvalidDNSUpstream
+		if n == 0 || !validateUpstreamResponse(rawQuery, buffer[:n]) {
+			// Stray/spoofed reply: keep waiting for the real answer until
+			// the socket deadline instead of letting it win or poison cache.
+			continue
 		}
+		response := make([]byte, n)
+		copy(response, buffer[:n])
+		return response, nil
 	}
+}
 
-	response := make([]byte, n)
-	copy(response, buffer[:n])
-	s.dnsUpstreamBufferPool.Put(buffer)
-	return response, nil
+// validateUpstreamResponse binds a reply to the exact query: QR bit,
+// transaction ID and question name/type/class must all match. The UDP socket
+// is connected (DialUDP), so the kernel already filters other sources; this
+// stops a spoofed or stray reply from the upstream address itself winning
+// the race and poisoning the DNS cache.
+func validateUpstreamResponse(rawQuery, response []byte) bool {
+	if len(rawQuery) < 12 || len(response) < 12 {
+		return false
+	}
+	if response[0] != rawQuery[0] || response[1] != rawQuery[1] {
+		return false
+	}
+	if response[2]&0x80 == 0 {
+		return false
+	}
+	query, err := DnsParser.ParsePacketLite(rawQuery)
+	if err != nil || !query.HasQuestion {
+		return false
+	}
+	reply, err := DnsParser.ParsePacketLite(response)
+	if err != nil || !reply.HasQuestion {
+		return false
+	}
+	q, r := query.FirstQuestion, reply.FirstQuestion
+	return strings.EqualFold(strings.TrimSuffix(q.Name, "."), strings.TrimSuffix(r.Name, ".")) &&
+		q.Type == r.Type && q.Class == r.Class
 }
 
 func newUDPUpstreamConn(endpoint string) (*net.UDPConn, error) {

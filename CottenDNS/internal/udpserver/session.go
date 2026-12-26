@@ -30,6 +30,10 @@ var ErrSessionTableFull = errors.New("session table full")
 const (
 	maxServerSessionID    = 65535
 	maxServerSessionSlots = 65535
+
+	// maxGlobalActiveStreams bounds total data streams across every session, so
+	// session count x streams-per-session cannot multiply into unbounded memory.
+	maxGlobalActiveStreams = 8192
 	// maxLegacySessionID is the largest ID a MasterDNS/StormDNS client can
 	// represent in its one-byte session field. The ID space is split at this
 	// boundary — legacy sessions below it, native sessions above — so that the
@@ -928,14 +932,31 @@ func (r *sessionRecord) getOrCreateStream(streamID uint16, arqConfig arq.Config,
 		}
 	}
 
+	// Global stream cap across all sessions: per-session caps alone allow
+	// sessions x streams-per-session multiplication (e.g. 2048 x 4096).
+	// Reserve a slot atomically before creating the stream; the slot is
+	// released in removeStream/closeAllStreams.
+	if streamID != 0 && r.activeStreamCounter != nil {
+		for {
+			current := r.activeStreamCounter.Load()
+			if current >= maxGlobalActiveStreams {
+				if r.streamCapRejections != nil {
+					r.streamCapRejections.Add(1)
+				}
+				return nil
+			}
+			if r.activeStreamCounter.CompareAndSwap(current, current+1) {
+				break
+			}
+		}
+	}
+
 	delete(r.RecentlyClosed, streamID)
 
 	s := NewStreamServer(streamID, r.ID, arqConfig, localConn, r.DownloadMTUBytes, r.StreamQueueCap, logger)
 	s.onClosed = r.onStreamClosed
+	s.globalSlotReserved = streamID != 0 && r.activeStreamCounter != nil
 	r.Streams[streamID] = s
-	if streamID != 0 && r.activeStreamCounter != nil {
-		r.activeStreamCounter.Add(1)
-	}
 
 	// Active streams tracking: keep sorted for Round-Robin predictability
 	found := slices.Contains(r.ActiveStreams, streamID)
@@ -1085,9 +1106,10 @@ func (r *sessionRecord) removeStream(streamID uint16, now time.Time, suppressOrp
 		return
 	}
 	r.StreamsMu.Lock()
-	_, existed := r.Streams[streamID]
+	removed := r.Streams[streamID]
 	delete(r.Streams, streamID)
-	if existed && r.activeStreamCounter != nil {
+	if removed != nil && removed.globalSlotReserved && r.activeStreamCounter != nil {
+		removed.globalSlotReserved = false
 		r.activeStreamCounter.Add(^uint64(0))
 	}
 
@@ -1186,8 +1208,9 @@ func (r *sessionRecord) closeAllStreams(reason string) {
 
 	r.StreamsMu.Lock()
 	dataStreams := 0
-	for id := range r.Streams {
-		if id != 0 {
+	for id, stream := range r.Streams {
+		if id != 0 && stream != nil && stream.globalSlotReserved {
+			stream.globalSlotReserved = false
 			dataStreams++
 		}
 	}

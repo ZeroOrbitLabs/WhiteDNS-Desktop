@@ -18,7 +18,6 @@ import (
 	"net"
 	"time"
 
-	"masterdnsvpn-go/internal/dnsparser"
 	VpnProto "masterdnsvpn-go/internal/vpnproto"
 )
 
@@ -294,7 +293,7 @@ func (c *Client) exchangeDNSOverConnection(conn Connection, query []byte, base64
 
 	c.putUDPConn(conn.ResolverLabel, udpConn)
 
-	packet, err := dnsparser.ExtractVPNResponse(response, base64Reply)
+	packet, err := c.extractVPNResponse(response, base64Reply)
 	if err != nil {
 		return VpnProto.Packet{}, err
 	}

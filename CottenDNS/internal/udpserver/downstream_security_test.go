@@ -34,7 +34,7 @@ func TestEncryptedDownstreamDynamicSessionAndProbes(t *testing.T) {
 	for method := 1; method <= 5; method++ {
 		for _, base64 := range []bool{false, true} {
 			t.Run(fmt.Sprintf("method%d/base64%v", method, base64), func(t *testing.T) {
-				s, _ := newDynamicTransportTestServer(t, 5, method)
+				s, _ := newDynamicTransportTestServer(t, method, method) // configured=method: AEAD-configured server must reject XOR/ChaCha downgrade
 				s.cfg.ARecordDataDelivery = true
 				s.cfg.AAAARecordDataDelivery = true
 				codec, _ := security.NewCodec(method, "transport-matrix-shared-key")

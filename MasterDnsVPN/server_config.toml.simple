@@ -62,7 +62,7 @@ MAX_CONCURRENT_REQUESTS = 32768
 SOCKET_BUFFER_SIZE = 8388608
 
 # Maximum packet buffer size allocated by the server packet pool.
-MAX_PACKET_SIZE = 65535
+MAX_PACKET_SIZE = 4096
 
 # Minimum interval between overload/drop logs.
 DROP_LOG_INTERVAL_SECONDS = 2.0
@@ -172,8 +172,8 @@ USE_EXTERNAL_SOCKS5 = false
 # - USE_EXTERNAL_SOCKS5 = true
 # - and that external proxy requires username/password authentication
 SOCKS5_AUTH = false
-SOCKS5_USER = "admin"
-SOCKS5_PASS = "123456"
+SOCKS5_USER = ""
+SOCKS5_PASS = ""
 
 # FORWARD_IP / FORWARD_PORT mean different things depending on how the server is used:
 # - If PROTOCOL_TYPE = "TCP":
@@ -200,7 +200,7 @@ FORWARD_PORT = 0
 # 4 = AES-192-GCM
 # 5 = AES-256-GCM
 # Must match the client.
-DATA_ENCRYPTION_METHOD = 1
+DATA_ENCRYPTION_METHOD = 5
 
 # Relative or absolute path to the encryption key file.
 ENCRYPTION_KEY_FILE = "encrypt_key.txt"

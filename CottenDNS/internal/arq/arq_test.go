@@ -1367,6 +1367,8 @@ func TestARQ_ACKHandling(t *testing.T) {
 	}
 	a.mu.Unlock()
 
+	// Dispatcher dequeues (marks transmitted) before the peer can ACK.
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_DATA, sn, 0)
 	// Receive ACK
 	a.HandleAckPacket(Enums.PACKET_STREAM_DATA_ACK, sn, 0)
 

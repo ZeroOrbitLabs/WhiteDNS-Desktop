@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -46,6 +46,8 @@ type Server struct {
 	deferredDNSSession       *deferredSessionProcessor
 	deferredConnectSession   *deferredSessionProcessor
 	invalidCookieTracker     *invalidCookieTracker
+	preSessionLimiter        *preSessionRateLimiter
+	ingressReplay            ingressReplayCache
 	dnsCache                 *dnsCache.Store
 	dnsResolveInflight       *dnsResolveInflightManager
 	dnsUpstreamServers       []string
@@ -172,6 +174,7 @@ func New(cfg config.ServerConfig, log *logger.Logger, codec *security.Codec) *Se
 		deferredDNSSession:     newDeferredSessionProcessor(dnsDeferredWorkers, dnsDeferredQueue, log),
 		deferredConnectSession: newDeferredSessionProcessor(connectDeferredWorkers, connectDeferredQueue, log),
 		invalidCookieTracker:   newInvalidCookieTracker(),
+		preSessionLimiter:      newPreSessionRateLimiter(),
 		dnsCache: dnsCache.New(
 			cfg.DNSCacheMaxRecords,
 			time.Duration(cfg.DNSCacheTTLSeconds*float64(time.Second)),

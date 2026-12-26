@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	DnsParser "masterdnsvpn-go/internal/dnsparser"
 	Enums "masterdnsvpn-go/internal/enums"
 )
 
@@ -211,7 +210,7 @@ func (c *Client) sendPipelinedMicroBurst(
 		}
 
 		now := time.Now()
-		packet, err := DnsParser.ExtractVPNResponse(readBuf[:n], useBase64Flag)
+		packet, err := c.extractVPNResponse(readBuf[:n], useBase64Flag)
 		if err != nil || packet.PacketType != Enums.PACKET_MTU_DOWN_RES || len(packet.Payload) != effectiveDownloadSize || len(packet.Payload) < mtuProbeCodeLength+2 {
 			continue
 		}

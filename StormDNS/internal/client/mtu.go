@@ -857,7 +857,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn *Connection, probe
 	if !c.autoDNSResponseOK(response) {
 		return false, 0, nil
 	}
-	packet, err := DnsParser.ExtractVPNResponse(response, useBase64)
+	packet, err := c.extractVPNResponse(response, useBase64)
 	if err != nil {
 		c.logMTUProbe(
 			options.IsRetry,
@@ -974,7 +974,7 @@ func (c *Client) sendDownloadMTUProbe(ctx context.Context, conn *Connection, pro
 	if !c.autoDNSResponseOK(response) {
 		return false, 0, nil
 	}
-	packet, err := DnsParser.ExtractVPNResponse(response, useBase64)
+	packet, err := c.extractVPNResponse(response, useBase64)
 	if err != nil {
 		c.logMTUProbe(
 			options.IsRetry,
@@ -1125,10 +1125,7 @@ func (c *Client) buildMTUProbePayload(length int) ([]byte, uint32, bool, error) 
 
 	payload := make([]byte, length)
 	useBase64 := c != nil && c.cfg.BaseEncodeData
-	payload[0] = mtuProbeRawResponse
-	if useBase64 {
-		payload[0] = mtuProbeBase64Reply
-	}
+	payload[0] = c.configuredResponseMode()
 
 	code := c.mtuProbeCounter.Add(1)
 	binary.BigEndian.PutUint32(payload[1:1+mtuProbeCodeLength], code)

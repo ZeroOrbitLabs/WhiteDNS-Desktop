@@ -19,6 +19,10 @@ import (
 )
 
 func (s *Server) handlePacket(packet []byte, tcp ...bool) []byte {
+	return s.handlePacketFrom(packet, "", tcp...)
+}
+
+func (s *Server) handlePacketFrom(packet []byte, sourceIP string, tcp ...bool) []byte {
 	if s.cottenMax != nil {
 		if response, matched := s.cottenMax.Exchange(packet); matched {
 			return response
@@ -39,7 +43,7 @@ func (s *Server) handlePacket(packet []byte, tcp ...bool) []byte {
 
 	decision := s.domainMatcher.Match(parsed)
 	if decision.Action == domainMatcher.ActionProcess {
-		response := s.handleTunnelCandidate(packet, parsed, decision, tcp...)
+		response := s.handleTunnelCandidateFrom(packet, parsed, decision, sourceIP, tcp...)
 		if response != nil {
 			return response
 		}
@@ -55,6 +59,10 @@ func (s *Server) handlePacket(packet []byte, tcp ...bool) []byte {
 }
 
 func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacket, decision domainMatcher.Decision, tcp ...bool) []byte {
+	return s.handleTunnelCandidateFrom(packet, parsed, decision, "", tcp...)
+}
+
+func (s *Server) handleTunnelCandidateFrom(packet []byte, parsed DnsParser.LitePacket, decision domainMatcher.Decision, sourceIP string, tcp ...bool) []byte {
 	// Encryption-method auto-detection: the upstream frame is fully encrypted, so
 	// the client's method is discovered by trying each candidate codec. s.codecs
 	// is pre-ordered AEAD-first (see SetCodecSet), so iterating from index 0 tries
@@ -70,6 +78,10 @@ func (s *Server) handleTunnelCandidate(packet []byte, parsed DnsParser.LitePacke
 	}
 	if codecIdx != startIdx {
 		s.preferredCodec.Store(int32(codecIdx))
+	}
+	if isPreSessionRequestType(vpnPacket.PacketType) &&
+		!s.preSessionLimiter.allow(sourceIP, time.Now()) {
+		return nil
 	}
 	return s.handleDecodedTunnelPacket(packet, parsed, decision, vpnPacket, tcp...)
 }

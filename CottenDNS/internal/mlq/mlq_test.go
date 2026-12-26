@@ -177,33 +177,25 @@ func TestMLQRemoveByKeyRemovesQueuedItem(t *testing.T) {
 	}
 }
 
-func TestMLQCompactsAfterHeavyPopShrink(t *testing.T) {
-	q := New[*testItem](2048)
-
-	for i := 0; i < 2048; i++ {
+func TestMLQHardCapAndConstantTimeRemoval(t *testing.T) {
+	q := New[*testItem](8) // maxSize floor is 1024
+	for i := 0; i < 1024; i++ {
 		if !q.Push(1, uint64(i+1), &testItem{key: uint64(i + 1), value: "x"}) {
 			t.Fatalf("push failed at %d", i)
 		}
 	}
-
-	initialCap := cap(q.queues[1].Items)
-	if initialCap <= compactThreshold {
-		t.Fatalf("expected initial capacity above compact threshold, got %d", initialCap)
+	if q.Push(1, 99999, &testItem{key: 99999, value: "x"}) {
+		t.Fatal("push beyond hard cap succeeded")
 	}
-
-	for i := 0; i < 1800; i++ {
-		if _, _, ok := q.Pop(testKey); !ok {
-			t.Fatalf("unexpected pop failure at %d", i)
-		}
+	if q.Size() != 1024 {
+		t.Fatalf("size %d, want 1024", q.Size())
 	}
-
-	shrunkCap := cap(q.queues[1].Items)
-	if shrunkCap >= initialCap {
-		t.Fatalf("expected queue capacity to shrink, initial=%d current=%d", initialCap, shrunkCap)
+	// Removal by key is O(1) via census element pointer (no linear scan).
+	if _, ok := q.RemoveByKey(512, testKey); !ok {
+		t.Fatal("RemoveByKey failed")
 	}
-
-	if q.Size() != 248 {
-		t.Fatalf("expected 248 items to remain, got %d", q.Size())
+	if !q.Push(1, 99999, &testItem{key: 99999, value: "x"}) {
+		t.Fatal("push after removal failed")
 	}
 }
 

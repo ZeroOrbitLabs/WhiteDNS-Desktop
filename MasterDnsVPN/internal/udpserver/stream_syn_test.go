@@ -1080,11 +1080,14 @@ func TestDialSOCKSStreamTargetUsesExternalProxyWhenEnabled(t *testing.T) {
 	if got := conn.writes[0]; len(got) != 3 || got[0] != 0x05 || got[1] != 0x01 || got[2] != 0x00 {
 		t.Fatalf("unexpected greeting bytes: %v", got)
 	}
-	if got := conn.writes[1]; len(got) != 3+len(targetPayload) || got[0] != 0x05 || got[1] != 0x01 || got[2] != 0x00 {
+	// The hostname is resolved and validated locally (SSRF guard); the
+	// external proxy receives the validated IP literal, not the hostname.
+	wantPayload := []byte{0x01, 93, 184, 216, 34, 0x01, 0xbb}
+	if got := conn.writes[1]; len(got) != 3+len(wantPayload) || got[0] != 0x05 || got[1] != 0x01 || got[2] != 0x00 {
 		t.Fatalf("unexpected connect request header: %v", got)
 	}
-	if got := conn.writes[1][3:]; !equalBytes(got, targetPayload) {
-		t.Fatalf("unexpected target payload forwarded to external proxy: got=%v want=%v", got, targetPayload)
+	if got := conn.writes[1][3:]; !equalBytes(got, wantPayload) {
+		t.Fatalf("unexpected target payload forwarded to external proxy: got=%v want=%v", got, wantPayload)
 	}
 	if conn.deadlineActive {
 		t.Fatal("expected SOCKS5 path to clear connection deadline after successful handshake")

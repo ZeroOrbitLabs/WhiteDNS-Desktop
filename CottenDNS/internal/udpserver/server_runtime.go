@@ -279,6 +279,12 @@ func (s *Server) readLoop(ctx context.Context, conn *net.UDPConn, queues ingress
 			continue
 		}
 
+		if isPreSessionRequestType(prepared.packet.PacketType) &&
+			!s.preSessionLimiter.allow(addr.IP.String(), time.Now()) {
+			s.packetPool.Put(buffer)
+			continue
+		}
+
 		req := request{buf: buffer, size: n, addr: addr, conn: conn, prepared: prepared, admitted: time.Now()}
 		s.ingressPreparedPackets.Add(1)
 		if s.enqueueIngressRequest(req, queues) {
@@ -437,7 +443,15 @@ func (s *Server) safeHandlePacketTCP(packet []byte) []byte {
 	return s.safeHandlePacketTransport(packet, true)
 }
 
+func (s *Server) safeHandlePacketTCPFrom(packet []byte, sourceIP string) []byte {
+	return s.safeHandlePacketTransportFrom(packet, true, sourceIP)
+}
+
 func (s *Server) safeHandlePacketTransport(packet []byte, tcp bool) (response []byte) {
+	return s.safeHandlePacketTransportFrom(packet, tcp, "")
+}
+
+func (s *Server) safeHandlePacketTransportFrom(packet []byte, tcp bool, sourceIP string) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if s.log != nil {
@@ -450,7 +464,7 @@ func (s *Server) safeHandlePacketTransport(packet []byte, tcp bool) (response []
 		}
 	}()
 
-	response = s.handlePacket(packet, tcp)
+	response = s.handlePacketFrom(packet, sourceIP, tcp)
 	if !tcp {
 		response = DnsParser.BoundUDPResponse(packet, response)
 	}

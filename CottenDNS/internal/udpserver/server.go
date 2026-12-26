@@ -65,6 +65,7 @@ type Server struct {
 	deferredDNSSession       *deferredSessionProcessor
 	deferredConnectSession   *deferredSessionProcessor
 	invalidCookieTracker     *invalidCookieTracker
+	preSessionLimiter        *preSessionRateLimiter
 	dnsCache                 *dnsCache.Store
 	dnsResolveInflight       *dnsResolveInflightManager
 	dnsUpstreamServers       []string
@@ -133,6 +134,7 @@ type Server struct {
 	dotListenerUp           atomic.Uint64
 	dohListenerUp           atomic.Uint64
 	tlsHandshakeFailures    atomic.Uint64
+	tlsFallbackLogUnix      atomic.Int64
 	encryptedConnRejected   atomic.Uint64
 	dohRequestRejected      atomic.Uint64
 	sniPassthroughActive    atomic.Uint64
@@ -377,6 +379,7 @@ func New(cfg config.ServerConfig, log *logger.Logger, codec *security.Codec) *Se
 		deferredDNSSession:     newDeferredSessionProcessor(dnsDeferredWorkers, dnsDeferredQueue, log),
 		deferredConnectSession: newDeferredSessionProcessor(connectDeferredWorkers, connectDeferredQueue, log),
 		invalidCookieTracker:   newInvalidCookieTracker(),
+		preSessionLimiter:      newPreSessionRateLimiter(),
 		clientPolicy:           buildClientPolicy(cfg),
 		dnsCache: dnsCache.New(
 			cfg.DNSCacheMaxRecords,

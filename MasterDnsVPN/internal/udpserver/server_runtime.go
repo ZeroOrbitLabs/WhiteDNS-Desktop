@@ -260,9 +260,9 @@ func (s *Server) dnsWorker(ctx context.Context, conn *net.UDPConn, reqCh <-chan 
 			var response []byte
 			packet := req.buf[:req.size]
 			if req.hasParsedDNS {
-				response = s.safeHandleParsedPacket(packet, req.parsed, req.parseErr)
+				response = s.safeHandleParsedPacket(packet, req.parsed, req.parseErr, req.addr.IP.String())
 			} else {
-				response = s.safeHandlePacket(packet)
+				response = s.safeHandlePacket(packet, req.addr.IP.String())
 			}
 			if len(response) != 0 {
 				writeConn := conn
@@ -290,7 +290,7 @@ func (s *Server) dnsWorker(ctx context.Context, conn *net.UDPConn, reqCh <-chan 
 	}
 }
 
-func (s *Server) safeHandlePacket(packet []byte) (response []byte) {
+func (s *Server) safeHandlePacket(packet []byte, sourceIP ...string) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if s.log != nil {
@@ -303,7 +303,7 @@ func (s *Server) safeHandlePacket(packet []byte) (response []byte) {
 		}
 	}()
 
-	return s.handlePacket(packet)
+	return DnsParser.BoundUDPResponse(packet, s.handlePacket(packet, sourceIP...))
 }
 
 func (s *Server) safeParseDNSDatagram(packet []byte) (parsed DnsParser.LitePacket, parseErr error, ok bool) {
@@ -322,7 +322,7 @@ func (s *Server) safeParseDNSDatagram(packet []byte) (parsed DnsParser.LitePacke
 	return parsed, parseErr, true
 }
 
-func (s *Server) safeHandleParsedPacket(packet []byte, parsed DnsParser.LitePacket, parseErr error) (response []byte) {
+func (s *Server) safeHandleParsedPacket(packet []byte, parsed DnsParser.LitePacket, parseErr error, sourceIP ...string) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if s.log != nil {
@@ -335,7 +335,7 @@ func (s *Server) safeHandleParsedPacket(packet []byte, parsed DnsParser.LitePack
 		}
 	}()
 
-	return s.handleParsedPacket(packet, parsed, parseErr)
+	return DnsParser.BoundUDPResponse(packet, s.handleParsedPacket(packet, parsed, parseErr, sourceIP...))
 }
 
 func (s *Server) onDrop(addr *net.UDPAddr, queueLen int, queueCap int) {

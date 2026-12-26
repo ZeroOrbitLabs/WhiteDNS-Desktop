@@ -176,9 +176,10 @@ DOH_TRUSTED_PROXY_CIDRS = []
 
 # TLS material for DoT/DoH. Leave the cert files empty to let ACME obtain a real
 # certificate for DOMAIN automatically (best disguise); if ACME cannot run, a
-# self-signed cert is generated so the listener still starts (the client then
-# pins its fingerprint or skips verification — the tunnel payload is AEAD-
-# encrypted regardless, so this never exposes traffic).
+# persistent self-signed cert is generated once next to this config
+# (cottendns-selfsigned-cert.pem / -key.pem, mode 0600) and reused, so its
+# fingerprint can be pinned. Payload protection depends on the tunnel
+# encryption method; legacy methods are not AEAD.
 TLS_CERT_FILE = ""
 TLS_KEY_FILE = ""
 ACME_ENABLED = true
@@ -434,10 +435,10 @@ USE_EXTERNAL_SOCKS5 = false
 # - USE_EXTERNAL_SOCKS5 = true
 # - and that upstream proxy requires username/password authentication
 SOCKS5_AUTH = false
-SOCKS5_USER = "admin"
+SOCKS5_USER = ""
 # NOTE: change this before enabling SOCKS5_AUTH — this is only a cotton-coated
 # placeholder, not a secret. A weak/default credential here is a real exposure.
-SOCKS5_PASS = "C0tt0n-C@ndy-Cl0ud!"
+SOCKS5_PASS = ""
 
 # FORWARD_IP / FORWARD_PORT mean different things depending on how the server is used:
 # - If PROTOCOL_TYPE = "TCP":
@@ -469,7 +470,7 @@ FORWARD_PORT = 0
 # Default to authenticated AES-128-GCM. The server's safe auto-detection still
 # accepts clients using keyed methods 1-5, so each client may change encryption
 # without a server edit. Method 0 remains explicit because it has no keying.
-DATA_ENCRYPTION_METHOD = 3
+DATA_ENCRYPTION_METHOD = 5
 
 # Encryption-method auto-detection. When true (default), the server builds a
 # codec for every method from the shared key and detects which one each client

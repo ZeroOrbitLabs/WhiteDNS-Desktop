@@ -363,7 +363,7 @@ func extractRawOPTRecords(data []byte, offset int, count int) ([][]byte, int, in
 		return nil, 0, offset, nil
 	}
 
-	records := make([][]byte, 0, count)
+	records := make([][]byte, 0, min(count, max(0, (len(data)-offset)/11)))
 	recordsLen := 0
 	for range count {
 		recordStart := offset

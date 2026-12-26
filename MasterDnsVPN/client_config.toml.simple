@@ -27,7 +27,7 @@ DOMAINS = ["v.domain.com"]
 # 4 = AES-192-GCM
 # 5 = AES-256-GCM
 # Must match server DATA_ENCRYPTION_METHOD.
-DATA_ENCRYPTION_METHOD = 1
+DATA_ENCRYPTION_METHOD = 5
 
 # Shared encryption key.
 # Required unless DATA_ENCRYPTION_METHOD is 0.
@@ -59,8 +59,8 @@ LISTEN_PORT = 18000
 # Local SOCKS5 authentication.
 # This protects the local proxy itself, not the remote server.
 SOCKS5_AUTH = false
-SOCKS5_USER = "master_dns_vpn"
-SOCKS5_PASS = "master_dns_vpn"
+SOCKS5_USER = ""
+SOCKS5_PASS = ""
 
 # ------------------------------------------------------------------------------
 # 3) Local DNS Service

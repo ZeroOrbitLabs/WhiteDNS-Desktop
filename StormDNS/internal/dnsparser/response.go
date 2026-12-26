@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -321,7 +321,7 @@ func extractRawOPTRecords(data []byte, offset int, count int) ([][]byte, int, in
 		return nil, 0, offset, nil
 	}
 
-	records := make([][]byte, 0, count)
+	records := make([][]byte, 0, min(count, max(0, (len(data)-offset)/11)))
 	recordsLen := 0
 	for range count {
 		recordStart := offset
@@ -355,6 +355,7 @@ func extractRawOPTRecords(data []byte, offset int, count int) ([][]byte, int, in
 
 func skipName(data []byte, offset int) (int, error) {
 	dataLen := len(data)
+	wireLen := 1 // root terminator
 	for {
 		if offset >= dataLen {
 			return offset, ErrInvalidName
@@ -369,13 +370,17 @@ func skipName(data []byte, offset int) (int, error) {
 			if offset+1 >= dataLen {
 				return offset, ErrInvalidName
 			}
+			ptr := int(binary.BigEndian.Uint16(data[offset:offset+2]) & 0x3FFF)
+			if ptr < dnsHeaderSize || ptr >= offset || ptr >= dataLen {
+				return offset, ErrInvalidName
+			}
 			return offset + 2, nil
 		}
 
-		if length > 63 {
+		if length > 63 || wireLen+length+1 > maxNameWireLength {
 			return offset, ErrInvalidName
 		}
-
+		wireLen += length + 1
 		offset += length + 1
 	}
 }

@@ -60,13 +60,14 @@ func (p *queueConn) SetReadDeadline(time.Time) error  { return nil }
 func (p *queueConn) SetWriteDeadline(time.Time) error { return nil }
 
 type Server struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	zones  map[string]*queueConn
-	wg     sync.WaitGroup
-	once   sync.Once
-	errMu  sync.Mutex
-	err    error
+	admissions admissionCache
+	ctx        context.Context
+	cancel     context.CancelFunc
+	zones      map[string]*queueConn
+	wg         sync.WaitGroup
+	once       sync.Once
+	errMu      sync.Mutex
+	err        error
 }
 
 type ServerConfig struct {
@@ -124,9 +125,12 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 				Zone: zone, PrivateKey: cfg.Key,
 				MaxSessions: max(1, cfg.MaxSessions/len(cfg.Domains)), MaxStreams: cfg.MaxStreams,
 				Dial: func(ctx context.Context, _, signed string) (net.Conn, error) {
-					target, err := verifyTarget(cfg.Secret, signed)
+					target, nonce, expiry, err := verifyTarget(cfg.Secret, signed)
 					if err != nil {
 						return nil, err
+					}
+					if !s.admissions.allow(nonce, expiry) {
+						return nil, errors.New("cottenmax: stream admission replayed")
 					}
 					if target == ProbeTarget {
 						return newProbeConn(s.ctx), nil

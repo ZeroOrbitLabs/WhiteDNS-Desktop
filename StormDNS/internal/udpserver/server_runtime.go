@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // StormDNS
 // Author: nullroute1970
 // Github: https://github.com/nullroute1970/StormDNS
@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	DnsParser "stormdns-go/internal/dnsparser"
 	"stormdns-go/internal/logger"
 )
 
@@ -182,7 +183,7 @@ func (s *Server) dnsWorker(ctx context.Context, conn *net.UDPConn, reqCh <-chan 
 				return
 			}
 
-			response := s.safeHandlePacket(req.buf[:req.size])
+			response := s.safeHandlePacket(req.buf[:req.size], req.addr.IP.String())
 			if len(response) != 0 {
 				if _, err := conn.WriteToUDP(response, req.addr); err != nil {
 					s.log.Debugf(
@@ -199,7 +200,7 @@ func (s *Server) dnsWorker(ctx context.Context, conn *net.UDPConn, reqCh <-chan 
 	}
 }
 
-func (s *Server) safeHandlePacket(packet []byte) (response []byte) {
+func (s *Server) safeHandlePacket(packet []byte, sourceIP ...string) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if s.log != nil {
@@ -212,7 +213,7 @@ func (s *Server) safeHandlePacket(packet []byte) (response []byte) {
 		}
 	}()
 
-	return s.handlePacket(packet)
+	return DnsParser.BoundUDPResponse(packet, s.handlePacket(packet, sourceIP...))
 }
 
 func (s *Server) onDrop(addr *net.UDPAddr, queueLen int, queueCap int) {

@@ -30,9 +30,13 @@ var ErrSessionTableFull = errors.New("session table full")
 const (
 	maxServerSessionID    = 255
 	maxServerSessionSlots = 255
-	sessionInitDataSize   = 10
-	minSessionMTU         = 10
-	maxSessionMTU         = 4096
+
+	// maxGlobalActiveStreams bounds total data streams across every session, so
+	// session count x streams-per-session cannot multiply into unbounded memory.
+	maxGlobalActiveStreams = 8192
+	sessionInitDataSize    = 10
+	minSessionMTU          = 10
+	maxSessionMTU          = 4096
 )
 
 type sessionRecord struct {
@@ -75,6 +79,8 @@ type sessionRecord struct {
 	LastPackedControlBlock          *VpnProto.Packet
 	LastPackedControlBlockRemaining int
 	MaxActiveStreamsPerSession      int
+	streamCapRejections             *atomic.Uint64
+	activeStreamCounter             *atomic.Uint64
 	closedFlag                      uint32
 	streamCleanup                   func(uint8, uint16)
 }
@@ -209,6 +215,8 @@ type sessionStore struct {
 	streamQueueCap         int
 	maxActiveSessions      int
 	maxActiveStreams       int
+	activeStreams          atomic.Uint64
+	streamCapRejections    atomic.Uint64
 	sessionInitTTL         time.Duration
 	recentlyClosedTTL      time.Duration
 	recentlyClosedCap      int
@@ -307,6 +315,8 @@ func (s *sessionStore) findOrCreate(
 		ActiveStreams:              make([]uint16, 0, 8),
 		StreamQueueCap:             s.streamQueueCap,
 		MaxActiveStreamsPerSession: s.maxActiveStreams,
+		streamCapRejections:        &s.streamCapRejections,
+		activeStreamCounter:        &s.activeStreams,
 		RecentlyClosed:             make(map[uint16]recentlyClosedStreamRecord, 8),
 		RecentlyClosedHeap:         make(recentlyClosedHeap, 0, 8),
 		RecentlyClosedTTL:          s.recentlyClosedTTL,
@@ -615,7 +625,7 @@ func clampMTU(value uint16) uint16 {
 }
 
 func isValidSessionResponseMode(value uint8) bool {
-	return value <= mtuProbeModeBase64
+	return value&^0x80 <= mtuProbeModeBase64
 }
 
 func (r *sessionRecord) setLastActivity(now time.Time) {
@@ -724,7 +734,7 @@ func (r *sessionRecord) runtimeView() sessionRuntimeView {
 		ID:                  r.ID,
 		Cookie:              r.Cookie,
 		ResponseMode:        r.ResponseMode,
-		ResponseBase64:      r.ResponseMode == mtuProbeModeBase64,
+		ResponseBase64:      r.ResponseMode&mtuProbeModeBase64 != 0,
 		DownloadCompression: r.DownloadCompression,
 		DownloadMTU:         r.DownloadMTU,
 		DownloadMTUBytes:    r.DownloadMTUBytes,
@@ -780,10 +790,30 @@ func (r *sessionRecord) getOrCreateStream(streamID uint16, arqConfig arq.Config,
 		return nil
 	}
 
+	// Global stream cap across all sessions: per-session caps alone allow
+	// sessions x streams-per-session multiplication (e.g. 2048 x 4096).
+	// Reserve a slot atomically before creating the stream; the slot is
+	// released in removeStream/closeAllStreams.
+	if streamID != 0 && r.activeStreamCounter != nil {
+		for {
+			current := r.activeStreamCounter.Load()
+			if current >= maxGlobalActiveStreams {
+				if r.streamCapRejections != nil {
+					r.streamCapRejections.Add(1)
+				}
+				return nil
+			}
+			if r.activeStreamCounter.CompareAndSwap(current, current+1) {
+				break
+			}
+		}
+	}
+
 	delete(r.RecentlyClosed, streamID)
 
 	s := NewStreamServer(streamID, r.ID, arqConfig, localConn, r.DownloadMTUBytes, r.StreamQueueCap, logger)
 	s.onClosed = r.onStreamClosed
+	s.globalSlotReserved = streamID != 0 && r.activeStreamCounter != nil
 	r.Streams[streamID] = s
 
 	// Active streams tracking: keep sorted for Round-Robin predictability
@@ -977,7 +1007,12 @@ func (r *sessionRecord) removeStream(streamID uint16, now time.Time, suppressOrp
 		return
 	}
 	r.StreamsMu.Lock()
+	removed := r.Streams[streamID]
 	delete(r.Streams, streamID)
+	if removed != nil && removed.globalSlotReserved && r.activeStreamCounter != nil {
+		removed.globalSlotReserved = false
+		r.activeStreamCounter.Add(^uint64(0))
+	}
 
 	r.removeActiveStreamLocked(streamID)
 	r.StreamsMu.Unlock()
@@ -1068,10 +1103,20 @@ func (r *sessionRecord) closeAllStreams(reason string) {
 	}
 
 	r.StreamsMu.Lock()
+	dataStreams := 0
+	for id, stream := range r.Streams {
+		if id != 0 && stream != nil && stream.globalSlotReserved {
+			stream.globalSlotReserved = false
+			dataStreams++
+		}
+	}
 	clear(r.Streams)
 	r.ActiveStreams = r.ActiveStreams[:0]
 	r.markActiveStreamsChangedLocked()
 	r.StreamsMu.Unlock()
+	if dataStreams > 0 && r.activeStreamCounter != nil {
+		r.activeStreamCounter.Add(^uint64(dataStreams - 1))
+	}
 
 	if r.OrphanQueue != nil {
 		r.OrphanQueue.Clear(nil)

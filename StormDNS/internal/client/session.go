@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"stormdns-go/internal/compression"
-	DnsParser "stormdns-go/internal/dnsparser"
 	Enums "stormdns-go/internal/enums"
 	VpnProto "stormdns-go/internal/vpnproto"
 )
@@ -127,14 +126,12 @@ func (c *Client) buildSessionInitPayloadForMTU(uploadMTU int, downloadMTU int) (
 	copy(verifyCode[:], randomPart)
 
 	payload := make([]byte, sessionInitPayloadSize)
-	if c.cfg.BaseEncodeData {
-		payload[0] = mtuProbeBase64Reply
-	}
+	payload[0] = c.configuredResponseMode()
 	payload[1] = compression.PackPair(c.uploadCompression, c.downloadCompression)
 	binary.BigEndian.PutUint16(payload[2:4], uint16(uploadMTU))
 	binary.BigEndian.PutUint16(payload[4:6], uint16(downloadMTU))
 	copy(payload[6:10], verifyCode[:])
-	return payload, payload[0] == mtuProbeBase64Reply, verifyCode, nil
+	return payload, payload[0]&mtuProbeBase64Reply != 0, verifyCode, nil
 }
 
 func (c *Client) nextSessionInitAttempt() (Connection, []byte, [4]byte, error) {
@@ -314,7 +311,7 @@ func (c *Client) verifyResolverSessionInit(ctx context.Context, conn *Connection
 		return false
 	}
 
-	packet, err := DnsParser.ExtractVPNResponse(response, responseBase64)
+	packet, err := c.extractVPNResponse(response, responseBase64)
 	if err != nil {
 		return false
 	}

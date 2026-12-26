@@ -204,7 +204,11 @@ func (s *Server) handleDoHRequest(w http.ResponseWriter, r *http.Request, maxMes
 		return
 	}
 
-	response := s.safeHandlePacketTCP(query)
+	sourceIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		sourceIP = host
+	}
+	response := s.safeHandlePacketTCPFrom(query, sourceIP)
 	if len(response) == 0 {
 		// No tunnel answer (e.g. a keepalive or an unrecognized query). Signal a
 		// transient upstream failure so the client falls back rather than caching.

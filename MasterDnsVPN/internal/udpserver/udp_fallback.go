@@ -23,6 +23,10 @@ const (
 	udpFallbackNonDNSStreakLimit = 16
 	udpFallbackMaxUDPPacketSize  = 65535
 	udpFallbackSendQueueSize     = 16
+	// Hard cap on tracked peers (and write barriers): source addresses are
+	// spoofable, so an unbounded map is a memory-exhaustion vector. Relay
+	// itself only ever goes to the single operator-configured target.
+	udpFallbackMaxPeers = 4096
 )
 
 type udpFallbackPeerKey struct {
@@ -237,6 +241,14 @@ func (m *udpFallbackManager) RouteDNS(
 	}
 
 	if state == nil {
+		if len(m.peers) >= udpFallbackMaxPeers {
+			m.pruneIdlePeersLocked(now)
+		}
+		if len(m.peers) >= udpFallbackMaxPeers {
+			// Still route as DNS, just without per-peer fallback tracking.
+			m.mu.Unlock()
+			return true, nil
+		}
 		state = &udpFallbackPeerState{
 			mode:     udpFallbackRouteDNS,
 			epoch:    newUDPFallbackRouteEpoch(m.routeBarrierLocked(key)),
@@ -302,6 +314,22 @@ func (m *udpFallbackManager) RouteNonDNS(
 	m.forwardPacket(session, packet, peer)
 }
 
+// pruneIdlePeersLocked evicts peers idle past the timeout so a filled map
+// recovers capacity immediately instead of only on the cleanup ticker.
+func (m *udpFallbackManager) pruneIdlePeersLocked(now time.Time) {
+	for key, state := range m.peers {
+		if now.Sub(state.lastSeen) <= udpFallbackIdleTimeout {
+			continue
+		}
+		state.epoch.invalidate()
+		if state.session != nil {
+			state.session.close()
+			state.session = nil
+		}
+		delete(m.peers, key)
+	}
+}
+
 func (m *udpFallbackManager) peerStateLocked(
 	key udpFallbackPeerKey,
 	now time.Time,
@@ -350,6 +378,12 @@ func (m *udpFallbackManager) activateFallbackLocked(
 	listener *net.UDPConn,
 	now time.Time,
 ) *udpFallbackSession {
+	if _, exists := m.peers[key]; !exists && len(m.peers) >= udpFallbackMaxPeers {
+		m.pruneIdlePeersLocked(now)
+	}
+	if _, exists := m.peers[key]; !exists && len(m.peers) >= udpFallbackMaxPeers {
+		return nil
+	}
 	state := &udpFallbackPeerState{
 		mode:     udpFallbackRouteFallback,
 		epoch:    newUDPFallbackRouteEpoch(m.routeBarrierLocked(key)),
@@ -367,7 +401,9 @@ func (m *udpFallbackManager) routeBarrierLocked(
 	barrier := m.barriers[key]
 	if barrier == nil {
 		barrier = &udpFallbackWriteBarrier{}
-		m.barriers[key] = barrier
+		if len(m.barriers) < udpFallbackMaxPeers {
+			m.barriers[key] = barrier
+		}
 	}
 	return barrier
 }

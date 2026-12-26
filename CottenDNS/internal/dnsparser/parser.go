@@ -21,8 +21,9 @@ var (
 )
 
 const (
-	dnsHeaderSize = 12
-	maxNameJumps  = 10
+	dnsHeaderSize     = 12
+	maxNameJumps      = 64
+	maxNameWireLength = 255
 )
 
 type Header struct {
@@ -182,6 +183,11 @@ func parseQuestions(data []byte, offset int, count int) ([]Question, int, error)
 		return nil, offset, nil
 	}
 
+	// Each question needs at least 5 wire bytes (root label + type + class);
+	// reject header counts the buffer cannot possibly contain before allocating.
+	if offset > len(data) || count > (len(data)-offset)/5 {
+		return nil, offset, ErrInvalidQuestion
+	}
 	questions := make([]Question, count)
 	for i := range count {
 		name, nextOffset, err := parseName(data, offset)
@@ -210,6 +216,11 @@ func parseResourceRecords(data []byte, offset int, count int) ([]ResourceRecord,
 		return nil, offset, nil
 	}
 
+	// Each record needs at least 11 wire bytes (root label + fixed fields);
+	// reject impossible header counts before allocating.
+	if offset > len(data) || count > (len(data)-offset)/11 {
+		return nil, offset, ErrInvalidAnswer
+	}
 	records := make([]ResourceRecord, count)
 	for i := range count {
 		name, nextOffset, err := parseName(data, offset)
@@ -260,6 +271,7 @@ func parseName(data []byte, offset int) (string, int, error) {
 		origNext = offset
 		name     strings.Builder
 		hasLabel bool
+		wireLen  = 1 // root terminator
 	)
 
 	for {
@@ -281,7 +293,10 @@ func parseName(data []byte, offset int) (string, int, error) {
 				return "", origNext, ErrInvalidName
 			}
 			ptr := int(binary.BigEndian.Uint16(data[offset:offset+2]) & 0x3FFF)
-			if ptr >= dataLen {
+			// Compression pointers must point strictly backwards (RFC 1035
+			// prior occurrence); forward/self pointers enable loops and
+			// amplification of the expanded name.
+			if ptr < dnsHeaderSize || ptr >= offset || ptr >= dataLen {
 				return "", origNext, ErrInvalidName
 			}
 			if !jumped {
@@ -296,6 +311,10 @@ func parseName(data []byte, offset int) (string, int, error) {
 		if length > 63 {
 			return "", origNext, ErrInvalidName
 		}
+		if wireLen+length+1 > maxNameWireLength {
+			return "", origNext, ErrInvalidName
+		}
+		wireLen += length + 1
 
 		offset++
 		end := offset + length

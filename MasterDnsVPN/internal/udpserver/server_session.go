@@ -133,11 +133,11 @@ func invalidSessionDropLogConfig(reason string, sessionID uint8, receivedCookie 
 
 func (s *Server) buildInvalidSessionErrorResponse(questionPacket []byte, requestName string, sessionID uint8, responseMode uint8) []byte {
 	payload := s.nextInvalidDropPayload()
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, requestName, VpnProto.Packet{
+	response, err := s.buildTunnelResponse(questionPacket, requestName, VpnProto.Packet{
 		SessionID:  sessionID,
 		PacketType: Enums.PACKET_ERROR_DROP,
 		Payload:    payload[:],
-	}, responseMode == mtuProbeModeBase64)
+	}, responseMode)
 	if err != nil {
 		return nil
 	}
@@ -150,11 +150,11 @@ func (s *Server) buildSessionBusyResponse(questionPacket []byte, requestName str
 	}
 	var payload [mtuProbeCodeLength]byte
 	copy(payload[:], verifyCode[:mtuProbeCodeLength])
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, requestName, VpnProto.Packet{
+	response, err := s.buildTunnelResponse(questionPacket, requestName, VpnProto.Packet{
 		SessionID:  0,
 		PacketType: Enums.PACKET_SESSION_BUSY,
 		Payload:    payload[:],
-	}, responseMode == mtuProbeModeBase64)
+	}, responseMode)
 	if err != nil {
 		return nil
 	}
@@ -167,7 +167,7 @@ func (s *Server) buildSessionVPNResponse(questionPacket []byte, requestName stri
 	}
 	packet.SessionID = record.ID
 	packet.SessionCookie = record.Cookie
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, requestName, packet, record.ResponseBase64)
+	response, err := s.buildTunnelResponse(questionPacket, requestName, packet, record.ResponseMode)
 	if err != nil {
 		return nil
 	}
@@ -748,11 +748,11 @@ func (s *Server) handleSessionInitRequest(questionPacket []byte, decision domain
 		HasClientPolicySync: true,
 	})
 
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, decision.RequestName, VpnProto.Packet{
+	response, err := s.buildTunnelResponse(questionPacket, decision.RequestName, VpnProto.Packet{
 		SessionID:  0,
 		PacketType: Enums.PACKET_SESSION_ACCEPT,
 		Payload:    responsePayload,
-	}, record.ResponseMode == mtuProbeModeBase64)
+	}, record.ResponseMode)
 	if err != nil {
 		return nil
 	}
@@ -772,17 +772,17 @@ func (s *Server) handleMTUUpRequest(questionPacket []byte, _ DnsParser.LitePacke
 		return nil
 	}
 
-	baseEncode, ok := parseMTUProbeBaseEncoding(vpnPacket.Payload[0])
+	_, ok := parseMTUProbeBaseEncoding(vpnPacket.Payload[0])
 	if !ok {
 		return nil
 	}
 
 	responsePayload := buildMTUProbeMetaPayload(vpnPacket.Payload[1:mtuProbeUpMinSize], len(vpnPacket.Payload))
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, decision.RequestName, VpnProto.Packet{
+	response, err := s.buildTunnelResponse(questionPacket, decision.RequestName, VpnProto.Packet{
 		SessionID:  vpnPacket.SessionID,
 		PacketType: Enums.PACKET_MTU_UP_RES,
 		Payload:    responsePayload[:],
-	}, baseEncode)
+	}, vpnPacket.Payload[0])
 
 	if err != nil {
 		return nil
@@ -796,7 +796,7 @@ func (s *Server) handleMTUDownRequest(questionPacket []byte, _ DnsParser.LitePac
 		return nil
 	}
 
-	baseEncode, ok := parseMTUProbeBaseEncoding(vpnPacket.Payload[0])
+	_, ok := parseMTUProbeBaseEncoding(vpnPacket.Payload[0])
 	if !ok {
 		return nil
 	}
@@ -814,7 +814,7 @@ func (s *Server) handleMTUDownRequest(questionPacket []byte, _ DnsParser.LitePac
 		fillMTUProbeBytes(payload[mtuProbeMetaLength:])
 	}
 
-	response, err := DnsParser.BuildVPNResponsePacket(questionPacket, decision.RequestName, VpnProto.Packet{
+	response, err := s.buildTunnelResponse(questionPacket, decision.RequestName, VpnProto.Packet{
 		SessionID:      vpnPacket.SessionID,
 		PacketType:     Enums.PACKET_MTU_DOWN_RES,
 		StreamID:       vpnPacket.StreamID,
@@ -822,7 +822,7 @@ func (s *Server) handleMTUDownRequest(questionPacket []byte, _ DnsParser.LitePac
 		FragmentID:     vpnPacket.FragmentID,
 		TotalFragments: vpnPacket.TotalFragments,
 		Payload:        payload,
-	}, baseEncode)
+	}, vpnPacket.Payload[0])
 	if err != nil {
 		return nil
 	}

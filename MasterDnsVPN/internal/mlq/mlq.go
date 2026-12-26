@@ -39,11 +39,24 @@ type MultiLevelQueue[T any] struct {
 
 	// O(1) existence and direct removal by key.
 	census map[uint64]censusEntry[T]
+
+	// maxSize is a hard internal cap: Push fails beyond it instead of
+	// growing without bound under a flood. Callers already treat a failed
+	// Push as a dropped packet (ARQ retransmission recovers data).
+	maxSize int
 }
 
 func New[T any](initialCapacity int) *MultiLevelQueue[T] {
+	maxSize := initialCapacity * 4
+	if maxSize < 1024 {
+		maxSize = 1024
+	}
+	if maxSize > 65536 {
+		maxSize = 65536
+	}
 	m := &MultiLevelQueue[T]{
-		census: make(map[uint64]censusEntry[T], initialCapacity),
+		census:  make(map[uint64]censusEntry[T], min(initialCapacity, 4096)),
+		maxSize: maxSize,
 	}
 	for i := range m.queues {
 		m.queues[i].items = list.New()
@@ -56,6 +69,9 @@ func (m *MultiLevelQueue[T]) Push(priority int, key uint64, item T) bool {
 	defer m.mu.Unlock()
 
 	if _, exists := m.census[key]; exists {
+		return false
+	}
+	if len(m.census) >= m.maxSize {
 		return false
 	}
 
