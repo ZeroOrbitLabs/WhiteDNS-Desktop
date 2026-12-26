@@ -8,6 +8,12 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.24
+
+- **Release provenance attestation**: release assets carry GitHub artifact attestation; verify a download with `gh attestation verify` (see "Verifying a download" below).
+- **ACK/RTO residual fixed** in all three engines: forged ACKs can no longer drop unsent data after a failed enqueue/requeue. No protocol change.
+- **Honest audit counts** in BUGFIXED/CHANGELOG (49 of 54 fully fixed in 1.4.23, 5 partial) and **WhitednsTC Android** compile regression fixed and toolchain-tested (not part of the desktop release).
+
 ## What's new in desktop-v1.4.19
 
 - **Soar startup no longer freezes at "Starting Soar"**: Soar v0.2.6 verification races three parallel HTTPS streams and retries once within the dial budget, with live session progress. No other engine changed; sidebar commits unchanged (CottenDNS `ac8e86ed83a5`, StormDNS `a9a8e92a51f0`, MasterDnsVPN `7198b45b86c7`, Soar `v0.2.6`).
@@ -48,6 +54,36 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list of changes and bug fixes.
 Download the official [latest desktop release](https://github.com/WhiteDNS/WhiteDNS-Desktop/releases/latest).
 Use the Windows x64 ZIP on ordinary Intel/AMD PCs; Windows ARM64 is for Windows on ARM.
 macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD and ARM64.
+
+### Verifying a download
+
+Release assets are built by the `Desktop Release Builds` GitHub Actions
+workflow, which publishes a Sigstore build-provenance attestation for every
+release file (including `SHA256SUMS.txt`). Attestations exist only for
+assets published under
+[`ZeroOrbitLabs/WhiteDNS-Desktop`](https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases);
+assets downloaded from the older `WhiteDNS/WhiteDNS-Desktop` link above
+predate attestations and will not pass verification. With the
+[GitHub CLI](https://cli.github.com/) installed and signed in
+(`gh auth login`; online verification needs it even for public
+repositories), verify a downloaded file before running it — replace the
+file name with the one you downloaded:
+
+```sh
+gh attestation verify WhiteDNS-Desktop-<version>-macos-universal.dmg \
+  --repo ZeroOrbitLabs/WhiteDNS-Desktop \
+  --signer-workflow ZeroOrbitLabs/WhiteDNS-Desktop/.github/workflows/desktop-release.yml
+```
+
+A successful verification proves the file's digest was attested by that
+workflow in that repository; a failure means the file was not produced by
+the official release workflow — do not run it. You can also check integrity
+against the checksum file (`sha256sum -c --ignore-missing SHA256SUMS.txt`,
+or `shasum -a 256 -c SHA256SUMS.txt` on macOS), but checksums alone do not
+prove who published a file. Attestation is not Apple notarization or
+Windows code signing, so operating-system unsigned-app warnings can still
+appear. Releases published before attestations were added have only
+`SHA256SUMS.txt` and will not pass attestation verification.
 
 To use a WhiteDNS Soar panel account:
 
@@ -102,6 +138,18 @@ make -C desktop test     # Go tests and the frontend production build
 
 Release packages for the full platform matrix are produced by the
 `Desktop Release Builds` workflow from a `desktop-v*` tag.
+
+## Android code in this repository (WhitednsTC)
+
+`WhitednsTC/` contains WhiteDns TC, an Android endpoint-testing app. It
+is **not** part of the desktop release: `desktop-v*` releases ship
+macOS, Windows, and Linux only, contain no Android artifact, and this
+repository publishes no signed or release APK for it. It is also not the WhiteDNS Android
+client. The Android code is source-only and builds locally into a debug
+APK; see [WhitednsTC/README.md](WhitednsTC/README.md) for its build
+steps and last verification status (2026-12-26: Go engine tests pass,
+all Kotlin sources compile against SDK platform 36, unit test passes;
+the Gradle wrapper build itself was not run in that sandbox).
 
 ## Reporting problems
 

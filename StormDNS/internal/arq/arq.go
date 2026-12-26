@@ -66,10 +66,14 @@ func (d *DummyLogger) Infof(f string, a ...any)  {}
 func (d *DummyLogger) Errorf(f string, a ...any) {}
 
 type arqDataItem struct {
-	Data            []byte
-	CreatedAt       time.Time
-	LastSentAt      time.Time
-	Dispatched      bool
+	Data       []byte
+	CreatedAt  time.Time
+	LastSentAt time.Time
+	Dispatched bool
+	// Transmitted is set only when the dispatcher dequeues the packet for
+	// transmission. LastSentAt/Retries are also stamped at (re)enqueue time,
+	// so they cannot prove the peer could have received the data.
+	Transmitted     bool
 	LastNackSentAt  time.Time
 	Retries         int
 	CurrentRTO      time.Duration
@@ -89,6 +93,7 @@ type arqControlItem struct {
 	CreatedAt      time.Time
 	LastSentAt     time.Time
 	Dispatched     bool
+	Transmitted    bool // dequeued for transmission at least once; see arqDataItem
 	Retries        int
 	CurrentRTO     time.Duration
 	SampleEligible bool
@@ -172,7 +177,10 @@ type ARQ struct {
 	closeReadAckedAt  time.Time
 	waitingAck        bool
 	waitingAckFor     uint8
-	ackWaitDeadline   time.Time
+	// waitingAckTransmitted: the terminal packet was dequeued for
+	// transmission; a terminal ACK before that is forged.
+	waitingAckTransmitted bool
+	ackWaitDeadline       time.Time
 
 	IsClient bool
 
@@ -681,8 +689,12 @@ func (a *ARQ) NoteTXPacketDequeued(packetType uint8, sequenceNum uint16, fragmen
 		if info, exists := a.sndBuf[sequenceNum]; exists {
 			info.LastSentAt = now
 			info.Dispatched = true
+			info.Transmitted = true
 		}
 	default:
+		if a.waitingAck && a.waitingAckFor == packetType {
+			a.waitingAckTransmitted = true
+		}
 		if !a.enableControlReliability {
 			return
 		}
@@ -690,6 +702,7 @@ func (a *ARQ) NoteTXPacketDequeued(packetType uint8, sequenceNum uint16, fragmen
 		if info, exists := a.controlSndBuf[key]; exists {
 			info.LastSentAt = now
 			info.Dispatched = true
+			info.Transmitted = true
 		}
 	}
 }
@@ -872,6 +885,7 @@ func (a *ARQ) clearWaitingAck(packetType uint8) {
 	if a.waitingAck && a.waitingAckFor == packetType {
 		a.waitingAck = false
 		a.waitingAckFor = 0
+		a.waitingAckTransmitted = false
 		a.ackWaitDeadline = time.Time{}
 	}
 }
@@ -1196,6 +1210,7 @@ func (a *ARQ) emitTerminalPacketWithTTL(packetType uint8, reason string, ttl tim
 		seq := *a.closeReadSeqSent
 		a.waitingAck = true
 		a.waitingAckFor = packetType
+		a.waitingAckTransmitted = false
 		a.ackWaitDeadline = time.Now().Add(a.terminalAckWait)
 		a.mu.Unlock()
 
@@ -1214,6 +1229,7 @@ func (a *ARQ) emitTerminalPacketWithTTL(packetType uint8, reason string, ttl tim
 		seq := *a.closeWriteSeqSent
 		a.waitingAck = true
 		a.waitingAckFor = packetType
+		a.waitingAckTransmitted = false
 		a.ackWaitDeadline = time.Now().Add(a.terminalAckWait)
 		a.mu.Unlock()
 
@@ -1233,6 +1249,7 @@ func (a *ARQ) emitTerminalPacketWithTTL(packetType uint8, reason string, ttl tim
 		a.clearAllQueues(true)
 		a.waitingAck = true
 		a.waitingAckFor = packetType
+		a.waitingAckTransmitted = false
 		a.ackWaitDeadline = time.Now().Add(a.terminalAckWait)
 		a.mu.Unlock()
 
@@ -1715,11 +1732,13 @@ func (a *ARQ) ReceiveAck(packetType uint8, sn uint16) bool {
 	var sample time.Duration
 	sampleEligible := false
 
-	if info, exists := a.sndBuf[sn]; exists && (info.Retries > 0 || !info.LastSentAt.IsZero()) {
-		// An ACK for data that was never actually transmitted (still queued,
-		// LastSentAt zero, no retries) is forged or misdirected: ignoring it
-		// prevents silent data loss. ACKs beyond the highest sent sequence
-		// find no sndBuf entry and are likewise ignored.
+	if info, exists := a.sndBuf[sn]; exists && info.Transmitted {
+		// An ACK for data that was never actually transmitted is forged or
+		// misdirected: ignoring it prevents silent data loss. Transmitted is
+		// the only proof: after a failed initial enqueue, the RTO retransmit
+		// path stamps LastSentAt and Retries when it re-queues the packet,
+		// before any dequeue, so neither field can gate this. ACKs beyond the
+		// highest sent sequence find no sndBuf entry and are likewise ignored.
 		if info.SampleEligible && info.Dispatched && !info.LastSentAt.IsZero() {
 			sample = now.Sub(info.LastSentAt)
 			sampleEligible = true
@@ -2059,13 +2078,19 @@ func (a *ARQ) ReceiveControlAck(ackPacketType uint8, sequenceNum uint16, fragmen
 
 	key := uint32(originPtype)<<24 | uint32(sequenceNum)<<8 | uint32(fragmentID)
 	info, tracked := a.controlSndBuf[key]
+	if tracked && !info.Transmitted {
+		// Same forged-ACK guard as ReceiveAck: a control packet that was
+		// never dequeued for transmission cannot have been received.
+		a.mu.Unlock()
+		return false
+	}
 	_, isCloseStreamPacket := Enums.GetPacketCloseStream(originPtype)
 	var sample time.Duration
 	sampleEligible := false
 
 	if !tracked && isCloseStreamPacket {
 		for _, info := range a.controlSndBuf {
-			if info.PacketType == originPtype {
+			if info.PacketType == originPtype && info.Transmitted {
 				tracked = true
 				break
 			}
@@ -2073,9 +2098,9 @@ func (a *ARQ) ReceiveControlAck(ackPacketType uint8, sequenceNum uint16, fragmen
 	}
 
 	waitingFor := a.waitingAckFor
-	isWaitingCloseRead := ackPacketType == Enums.PACKET_STREAM_CLOSE_READ_ACK && waitingFor == Enums.PACKET_STREAM_CLOSE_READ
-	isWaitingCloseWrite := ackPacketType == Enums.PACKET_STREAM_CLOSE_WRITE_ACK && waitingFor == Enums.PACKET_STREAM_CLOSE_WRITE
-	isWaitingRst := ackPacketType == Enums.PACKET_STREAM_RST_ACK && waitingFor == Enums.PACKET_STREAM_RST
+	isWaitingCloseRead := ackPacketType == Enums.PACKET_STREAM_CLOSE_READ_ACK && waitingFor == Enums.PACKET_STREAM_CLOSE_READ && a.waitingAckTransmitted
+	isWaitingCloseWrite := ackPacketType == Enums.PACKET_STREAM_CLOSE_WRITE_ACK && waitingFor == Enums.PACKET_STREAM_CLOSE_WRITE && a.waitingAckTransmitted
+	isWaitingRst := ackPacketType == Enums.PACKET_STREAM_RST_ACK && waitingFor == Enums.PACKET_STREAM_RST && a.waitingAckTransmitted
 
 	if !tracked && !isWaitingCloseRead && !isWaitingCloseWrite && !isWaitingRst {
 		a.mu.Unlock()
@@ -2090,7 +2115,7 @@ func (a *ARQ) ReceiveControlAck(ackPacketType uint8, sequenceNum uint16, fragmen
 		}
 		if isCloseStreamPacket {
 			for trackedKey, info := range a.controlSndBuf {
-				if info.PacketType == originPtype {
+				if info.PacketType == originPtype && info.Transmitted {
 					delete(a.controlSndBuf, trackedKey)
 				}
 			}
@@ -2487,6 +2512,7 @@ func (a *ARQ) finalizeClose(reason string) {
 	a.deferredPacket = 0
 	a.waitingAck = false
 	a.waitingAckFor = 0
+	a.waitingAckTransmitted = false
 	a.ackWaitDeadline = time.Time{}
 
 	if a.state == StateReset || a.rstReceived || a.rstSent {

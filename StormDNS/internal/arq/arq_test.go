@@ -559,10 +559,11 @@ func TestARQ_ReceiveAckPurgesQueuedDataCopy(t *testing.T) {
 	a := NewARQ(1, 1, enqueuer, nil, 1000, &testLogger{t}, cfg)
 	a.mu.Lock()
 	a.sndBuf[7] = &arqDataItem{
-		Data:       []byte("hello"),
-		CreatedAt:  time.Now(),
-		LastSentAt: time.Now(),
-		CurrentRTO: a.rto,
+		Data:        []byte("hello"),
+		CreatedAt:   time.Now(),
+		LastSentAt:  time.Now(),
+		Transmitted: true,
+		CurrentRTO:  a.rto,
 	}
 	a.mu.Unlock()
 
@@ -1002,6 +1003,7 @@ func TestARQ_DataAckUpdatesAdaptiveBaseRTO(t *testing.T) {
 		CreatedAt:      sentAt,
 		LastSentAt:     sentAt,
 		Dispatched:     true,
+		Transmitted:    true,
 		CurrentRTO:     a.rto,
 		SampleEligible: true,
 	}
@@ -1041,6 +1043,7 @@ func TestARQ_DataAckSkipsAdaptiveSampleAfterRetransmit(t *testing.T) {
 		CreatedAt:      sentAt,
 		LastSentAt:     sentAt,
 		Dispatched:     true,
+		Transmitted:    true,
 		CurrentRTO:     200 * time.Millisecond,
 		SampleEligible: false,
 	}
@@ -1078,6 +1081,7 @@ func TestARQ_ControlAckUpdatesAdaptiveBaseRTO(t *testing.T) {
 		CreatedAt:      sentAt,
 		LastSentAt:     sentAt,
 		Dispatched:     true,
+		Transmitted:    true,
 		CurrentRTO:     a.controlRto,
 		SampleEligible: true,
 	}
@@ -1363,6 +1367,7 @@ func TestARQ_GracefulClose(t *testing.T) {
 	}
 
 	// Remote ACKs CLOSE_READ
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_READ, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0)
 
 	// Remote sends CLOSE_READ
@@ -1970,6 +1975,7 @@ func TestARQ_GracefulCloseWriteFailureStillRechecksCloseReadCompletion(t *testin
 				continue
 			}
 			a.NoteTXPacketDequeued(packet.packetType, packet.sequenceNum, packet.fragmentID)
+			a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_WRITE, packet.sequenceNum, packet.fragmentID)
 			a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_WRITE_ACK, packet.sequenceNum, packet.fragmentID)
 			goto waitForDone
 		case <-deadline:
@@ -2125,6 +2131,7 @@ func TestARQ_ClientCloseWriteAckInitiatesCloseReadWhenWriterBroken(t *testing.T)
 		t.Fatal("timed out waiting for initial STREAM_CLOSE_WRITE")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_WRITE, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_WRITE_ACK, 0, 0)
 
 	select {
@@ -2156,6 +2163,7 @@ func TestARQ_ClientCloseWriteAndCloseReadAckFinalizeWithoutPeerCloseRead(t *test
 		t.Fatal("timed out waiting for initial STREAM_CLOSE_WRITE")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_WRITE, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_WRITE_ACK, 0, 0)
 
 	select {
@@ -2167,6 +2175,7 @@ func TestARQ_ClientCloseWriteAndCloseReadAckFinalizeWithoutPeerCloseRead(t *test
 		t.Fatal("timed out waiting for follow-up STREAM_CLOSE_READ")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_READ, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0)
 
 	select {
@@ -2203,6 +2212,7 @@ func TestARQ_ClientLocalDisconnectWaitsForPendingInboundQueueToDrain(t *testing.
 		t.Fatal("timed out waiting for initial STREAM_CLOSE_WRITE")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_WRITE, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_WRITE_ACK, 0, 0)
 
 	select {
@@ -2214,6 +2224,7 @@ func TestARQ_ClientLocalDisconnectWaitsForPendingInboundQueueToDrain(t *testing.
 		t.Fatal("timed out waiting for follow-up STREAM_CLOSE_READ")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_READ, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0)
 
 	select {
@@ -2538,6 +2549,7 @@ func TestARQ_PeerCloseReadThenLocalCloseReadAckClosesWithoutRST(t *testing.T) {
 		t.Fatal("stream should not close before CLOSE_READ is acknowledged")
 	}
 
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_READ, 0, 0)
 	a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0)
 
 	select {
@@ -2717,4 +2729,64 @@ func BenchmarkARQ_WriteLoopFlushContiguousReceiveBuffer(b *testing.B) {
 	b.StopTimer()
 	_, writeCount, _ := conn.snapshot()
 	b.ReportMetric(float64(writeCount)/float64(b.N), "writes/op")
+}
+
+// Residual RTO window: the initial enqueue failed (Dispatched=true,
+// LastSentAt zero), so checkRetransmits re-queues the packet and stamps
+// LastSentAt/Retries before any dequeue. A forged ACK in that window must
+// not delete data that was never transmitted; after dequeue it must work.
+// The same guard applies to tracked control packets.
+func TestReceiveAckIgnoresUnsentDataAfterRTORequeue(t *testing.T) {
+	enqueuer := NewMockPacketEnqueuer()
+	a := NewARQ(1, 1, enqueuer, nil, 1000, &testLogger{t}, Config{WindowSize: 100, RTO: 0.1, MaxRTO: 0.5, EnableControlReliability: true})
+	a.mu.Lock()
+	a.sndBuf[7] = &arqDataItem{Data: []byte("hello"), CreatedAt: time.Now(), Dispatched: true, CurrentRTO: a.rto}
+	a.mu.Unlock()
+
+	a.checkRetransmits()
+	a.mu.RLock()
+	info := a.sndBuf[7]
+	a.mu.RUnlock()
+	if info == nil || info.Retries != 1 || info.LastSentAt.IsZero() || info.Transmitted {
+		t.Fatalf("expected RTO requeue to stamp LastSentAt/Retries without transmission, got %+v", info)
+	}
+	if a.ReceiveAck(Enums.PACKET_STREAM_DATA_ACK, 7) {
+		t.Fatal("ACK for never-transmitted data accepted in RTO requeue window")
+	}
+	a.mu.RLock()
+	_, stillThere := a.sndBuf[7]
+	a.mu.RUnlock()
+	if !stillThere {
+		t.Fatal("never-transmitted data deleted by forged ACK in RTO window")
+	}
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_DATA, 7, 0)
+	if !a.ReceiveAck(Enums.PACKET_STREAM_DATA_ACK, 7) {
+		t.Fatal("ACK for transmitted data not handled")
+	}
+
+	if !a.SendControlPacketWithTTL(Enums.PACKET_STREAM_SYN, 3, 0, 0, nil, Enums.DefaultPacketPriority(Enums.PACKET_STREAM_SYN), true, nil, 0) {
+		t.Fatal("control enqueue failed")
+	}
+	if a.ReceiveControlAck(Enums.PACKET_STREAM_SYN_ACK, 3, 0) {
+		t.Fatal("control ACK for never-transmitted packet accepted")
+	}
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_SYN, 3, 0)
+	if !a.ReceiveControlAck(Enums.PACKET_STREAM_SYN_ACK, 3, 0) {
+		t.Fatal("control ACK for transmitted packet not handled")
+	}
+
+	// Terminal waitingAck path: forged CLOSE_READ_ACK before the terminal
+	// packet is dequeued must not mark it acked; after dequeue it must.
+	a.mu.Lock()
+	a.waitingAck = true
+	a.waitingAckFor = Enums.PACKET_STREAM_CLOSE_READ
+	a.waitingAckTransmitted = false
+	a.mu.Unlock()
+	if a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0) {
+		t.Fatal("terminal ACK for never-transmitted packet accepted")
+	}
+	a.NoteTXPacketDequeued(Enums.PACKET_STREAM_CLOSE_READ, 0, 0)
+	if !a.HandleAckPacket(Enums.PACKET_STREAM_CLOSE_READ_ACK, 0, 0) {
+		t.Fatal("terminal ACK for transmitted packet not handled")
+	}
 }
