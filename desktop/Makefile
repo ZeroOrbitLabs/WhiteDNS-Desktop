@@ -518,7 +518,8 @@ package-assets:
 	cp ../THIRD_PARTY_NOTICES.md build/bin/THIRD_PARTY_NOTICES.md
 	cp ../LICENSE.MD build/bin/licenses/WhiteDNS-LICENSE.txt
 	cp ../vendor/licenses/Xray-LICENSE.txt build/bin/licenses/Xray-LICENSE.txt
-	cp "$$(go list -m -f '{{.Dir}}' github.com/wailsapp/wails/v2)/LICENSE" build/bin/licenses/Wails-LICENSE.txt
+	@wails_dir=$$(GOPROXY=off go list -m -f '{{.Dir}}' github.com/wailsapp/wails/v2 2>/dev/null || go list -m -f '{{.Dir}}' github.com/wailsapp/wails/v2); \
+	test -n "$$wails_dir" && cp "$$wails_dir/LICENSE" build/bin/licenses/Wails-LICENSE.txt
 	cp ../Soar/third_party/soar/LICENSE build/bin/licenses/Soar-LICENSE.txt
 	cp ../Soar/third_party/soar/WHITEDNS_CHANGES.md build/bin/licenses/Soar-WHITEDNS-CHANGES.md
 	cp ../Soar/data/THIRD_PARTY.md build/bin/licenses/Soar-DATA-NOTICES.md
@@ -533,8 +534,9 @@ package-assets:
 	cp ../StormDNS/LICENSE build/bin/licenses/StormDNS-LICENSE.txt
 	cp "$$(go env GOROOT)/LICENSE" build/bin/licenses/Go-LICENSE.txt
 	@set -e; for module in golang.org/x/crypto golang.org/x/sys; do \
-		(cd ../Soar && go mod download "$$module"); \
-		dir=$$(cd ../Soar && go list -m -f '{{.Dir}}' "$$module"); \
+		(cd ../Soar && { GOPROXY=off go mod download "$$module" 2>/dev/null || go mod download "$$module"; }); \
+		dir=$$(cd ../Soar && { GOPROXY=off go list -m -f '{{.Dir}}' "$$module" 2>/dev/null || go list -m -f '{{.Dir}}' "$$module"; }); \
+		test -n "$$dir"; \
 		cp "$$dir/LICENSE" "build/bin/licenses/$$(basename "$$module")-LICENSE.txt"; \
 	done
 	@if [ -d "$(MACOS_APP_RESOURCES_DIR)" ]; then \
