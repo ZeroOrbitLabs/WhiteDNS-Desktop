@@ -3,8 +3,8 @@
   "commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "git_tree": "c70598b7dfc6ce836b55ade9869a05a998766ae3",
-  "source": "Upstream snapshot ac8e86e matching production server v2026.11.04.181141-ac8e86e, plus local Desktop diagnostics (1.4.14) and 2026-12-26 security-audit hardening fixes (desktop-v1.4.23).",
-  "source_tree_sha256_lf": "967187b6b18575508b59942be80de54b02249d52ca52341e56cb02ab260f9450",
+  "source": "Upstream snapshot ac8e86e matching production server v2026.11.04.181141-ac8e86e, plus local Desktop diagnostics (1.4.14) and 2026-12-26 security-audit hardening fixes (desktop-v1.4.23) and ACK/RTO transmitted-gate fix (desktop-v1.4.24).",
+  "source_tree_sha256_lf": "1e456eb737df7aa129f018a060804737b21d457e81124c17cdd6279607add4a0",
   "source_tree_hash_format": "SHA256 of path-sorted UTF-8 lines: sha256_lf + two spaces + path + LF. File hashes normalize CRLF to LF.",
   "soar_base": "v0.2.3",
   "files": [
@@ -206,11 +206,11 @@
     },
     {
       "path": "internal/arq/arq.go",
-      "sha256_lf": "133de2315fc54b3d97f9135cb6b6345e44f9bb56d3b50fbb30c6319fd1156c36"
+      "sha256_lf": "4ad0cbbb24317bc587893b585165800855f9b84987a7e80c4cd2a40fee6ace75"
     },
     {
       "path": "internal/arq/arq_test.go",
-      "sha256_lf": "8749d1567ddb4d423eec98ac5f51c8aa5a774c31b3df51c223e67a4d759c964b"
+      "sha256_lf": "25b3fe699a75a9d4c19c7d1cc2a4d64472e5f56ea1fc99a51e39c457654b7ad9"
     },
     {
       "path": "internal/arq/retransmit_race_test.go",
