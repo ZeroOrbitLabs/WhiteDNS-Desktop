@@ -50,10 +50,30 @@ android {
     }
 }
 
+// The Go engine AAR is built locally from the in-tree engine/ sources by
+// scripts/build_go_aar.sh (Linux/macOS) or scripts/build_go_aar.ps1
+// (Windows); it is not downloaded and not committed. Exactly this one
+// explicit file is a dependency -- never a libs/*.aar fileTree, so an
+// unverified binary dropped into libs/ cannot become trusted silently.
+// GoEngineBridge imports tunnelengine.Tunnelengine from this AAR, so the
+// app does not compile without it; fail fast with the remedy instead of
+// an unresolved-reference error.
+val tunnelEngineAar = layout.projectDirectory.file("libs/tunnelengine.aar")
+
+tasks.register("verifyTunnelEngineAar") {
+    doLast {
+        check(tunnelEngineAar.asFile.isFile) {
+            "Missing app/libs/tunnelengine.aar. Build it from engine/ first: " +
+                "scripts/build_go_aar.sh (Linux/macOS) or " +
+                "scripts/build_go_aar.ps1 (Windows), with ANDROID_HOME set " +
+                "and Go + gomobile/gobind on PATH. See WhitednsTC/README.md."
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn("verifyTunnelEngineAar") }
+
 dependencies {
-    // No local .aar fileTree: an unverified binary dropped into libs/ must
-    // never become a trusted dependency silently. Add AARs only with a
-    // pinned checksum recorded in vendor/ and verified in CI.
+    implementation(files(tunnelEngineAar.asFile))
     implementation(platform("androidx.compose:compose-bom:2024.06.00"))
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.compose.material3:material3")

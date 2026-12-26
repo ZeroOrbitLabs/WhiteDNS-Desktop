@@ -2,8 +2,13 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.24
+- ACK/RTO residual from 1.4.23 fixed in MasterDnsVPN, StormDNS and CottenDNS: ACKs are accepted only for packets actually dequeued for transmission, including tracked control and the terminal waitingAck packet; regression test `TestReceiveAckIgnoresUnsentDataAfterRTORequeue` in each engine. No wire change.
+- Release binaries now have GitHub artifact attestation (build provenance) in addition to SHA256SUMS; see README verification steps. Not OS code signing/notarization.
+- WhitednsTC (Android test app, not in the desktop release): restored the tunnelengine AAR dependency removed in 1.4.23 (app did not compile), fail-fast check with build instructions, Linux AAR script; compile + unit test verified with a real toolchain, Gradle run itself blocked in the sandbox (see WhitednsTC/README.md).
+
 ## 1.4.23
-- 54 confirmed audit findings fixed (1 critical, 9 high, 33 medium, 11 low) plus 6 suspected items investigated; see CHANGELOG Unreleased entry. Residuals: session cookie stays 8-bit (authenticity no longer depends on it under AEAD), Soar handshake transcript lacks zone (upstream protocol change), CottenMax label session binding enforced via 5-minute expiry and replay cap.
+- 49 of 54 confirmed audit findings fully fixed (1 critical, 8 high, 32 medium, 8 low; the audit found 1 critical, 9 high, 33 medium, 11 low), 5 partially fixed with the residuals below, plus 6 suspected items investigated and fixed; see the CHANGELOG desktop-v1.4.23 entry. Residuals: session cookie stays 8-bit (width unchanged, needs protocol negotiation; authenticity no longer depends on it under AEAD); Soar handshake transcript lacks zone (upstream protocol change); CottenMax label session binding is not enforced server-side (the server does not see the real session; mitigated by 5-minute expiry and a replay cap of 4); Soar SOCKS stays unauthenticated, forced to loopback with an explicit warning (requiring auth would break the current connection); ACK of unsent data is clamped/rejected, but a small residual in the RTO window after a failed dequeue stayed open in 1.4.23 and is fixed in 1.4.24.
 
 ## 1.4.22
 - Soar display: loss no longer shows 0% when probes are actually failing (overlapping display probes for Soar's slower tunnel, one-decimal loss), and ping / country-server no longer stay empty (longer display-probe budget and automatic country retry for Soar). Display only; no connection logic changed.

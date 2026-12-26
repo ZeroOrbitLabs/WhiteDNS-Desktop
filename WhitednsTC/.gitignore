@@ -1,0 +1,9 @@
+# Local build outputs. The Go engine AAR is built from engine/ by
+# scripts/build_go_aar.sh / .ps1 and must not be committed as a binary.
+app/libs/*.aar
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
