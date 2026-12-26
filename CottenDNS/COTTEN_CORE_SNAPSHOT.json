@@ -3,8 +3,8 @@
   "commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "git_tree": "c70598b7dfc6ce836b55ade9869a05a998766ae3",
-  "source": "Exact Git-tracked upstream snapshot matching production server v2026.11.04.181141-ac8e86e; local Desktop diagnostics in internal/client/mtu_logging.go and resolver_runtime_state.go retained from 1.4.14.",
-  "source_tree_sha256_lf": "6dbb1156a873402cc6c4a4c65c9f21086b85ea25ccc7e1139c5060e576172131",
+  "source": "Upstream snapshot ac8e86e matching production server v2026.11.04.181141-ac8e86e, plus local Desktop diagnostics (1.4.14) and 2026-12-26 security-audit hardening fixes (desktop-v1.4.23).",
+  "source_tree_sha256_lf": "967187b6b18575508b59942be80de54b02249d52ca52341e56cb02ab260f9450",
   "source_tree_hash_format": "SHA256 of path-sorted UTF-8 lines: sha256_lf + two spaces + path + LF. File hashes normalize CRLF to LF.",
   "soar_base": "v0.2.3",
   "files": [
@@ -114,7 +114,7 @@
     },
     {
       "path": "client_config.toml.simple",
-      "sha256_lf": "82f91c697153293d045819d7dcbd0c240cdec35616d902d7dc0f61c5230d81dd"
+      "sha256_lf": "190c0fd56c08e6e0c0fd94e27c3dd51d6c86650107bb1e5881b57521278bb82d"
     },
     {
       "path": "client_linux_install.sh",
@@ -206,11 +206,11 @@
     },
     {
       "path": "internal/arq/arq.go",
-      "sha256_lf": "b4b382244313a77fe69f9a563b5b92c72d860f4d18fe31170d44bf001bc29780"
+      "sha256_lf": "133de2315fc54b3d97f9135cb6b6345e44f9bb56d3b50fbb30c6319fd1156c36"
     },
     {
       "path": "internal/arq/arq_test.go",
-      "sha256_lf": "ffec0c9d7d2475de922ac694db75b5e6ebe43c8fe56de8f39df5d0c9f95da02e"
+      "sha256_lf": "8749d1567ddb4d423eec98ac5f51c8aa5a774c31b3df51c223e67a4d759c964b"
     },
     {
       "path": "internal/arq/retransmit_race_test.go",
@@ -746,7 +746,7 @@
     },
     {
       "path": "internal/compression/types.go",
-      "sha256_lf": "a3772da6b3e4c62f28f40b2001b514df2161ff8ed8b5e4efec62b4ff104a4cfc"
+      "sha256_lf": "75a4ece2870c7225bec984c49ba529003c06aea0ded2812f9d377315d67f402d"
     },
     {
       "path": "internal/compression/types_test.go",
@@ -754,7 +754,7 @@
     },
     {
       "path": "internal/config/client.go",
-      "sha256_lf": "09dace91c9152a0001da58cfb6ea4ac821b9575e4eb1fb3285c51b7ced29da3b"
+      "sha256_lf": "bd43598d46e88cb84d96091eb603d88d383bec554292123f82c564d80f575267"
     },
     {
       "path": "internal/config/client_querytypes_test.go",
@@ -786,15 +786,15 @@
     },
     {
       "path": "internal/config/server.go",
-      "sha256_lf": "948b663acd0f88be2f2ccadce74078331550197b9428fda80f2640045b3adb88"
+      "sha256_lf": "704ad4ca5d6d8e13d98fad8262f7f8d137f88f9bcb672448bcba67252a31b34c"
     },
     {
       "path": "internal/config/server_test.go",
-      "sha256_lf": "89ded89889d5366d9748fb36d7dca77475f8f8defcb3958f2c940d89d22b6e80"
+      "sha256_lf": "7296de0061bb4f14a3ea3c15a39a4f463ffa6095d3542319dadaa584c9834ffa"
     },
     {
       "path": "internal/config/shipped_templates_test.go",
-      "sha256_lf": "a34f24bd30f6e3b92e981dd740652237574df3dd47e481dfe453d4fd1f6a41b6"
+      "sha256_lf": "d345db29860ebad14a0f9c72f03862d830813252d1120ac114ad129f62b89de7"
     },
     {
       "path": "internal/config/stream_queue_capacity_test.go",
@@ -806,7 +806,7 @@
     },
     {
       "path": "internal/cottenmax/client.go",
-      "sha256_lf": "b9920afcf5ae927f90b2bfff9fe71bf31102fad40882d4dede37a0597d1375e6"
+      "sha256_lf": "db25d53faa801b57f18cf9a7c86504967f833b3dc9c43b5ecae047ce40deb5ba"
     },
     {
       "path": "internal/cottenmax/dns.go",
@@ -938,7 +938,7 @@
     },
     {
       "path": "internal/cottenmax/keys.go",
-      "sha256_lf": "7db228c949bb256f961375563ed617f302390fc774b6435375acff605f07e66f"
+      "sha256_lf": "462aaaa1aab2e6d68177988973cfdd3f89288b6c6b761c122491f4054d1de56c"
     },
     {
       "path": "internal/cottenmax/probe.go",
@@ -946,7 +946,7 @@
     },
     {
       "path": "internal/cottenmax/server.go",
-      "sha256_lf": "bd1458ee75c6c9a8568f5ec89a50a59170e26256052f9f28fe36c10bc54017df"
+      "sha256_lf": "bc9687378b7b1e2330737c7c6581793751ec5542c1596a5dcd8812cc058eba6d"
     },
     {
       "path": "internal/dnscache/connection_regression_test.go",
@@ -978,7 +978,7 @@
     },
     {
       "path": "internal/dnsparser/parser.go",
-      "sha256_lf": "3ced81e3043113df3c8e4b42634d09b9f12f7ee7e1e6d770c2871d5f8d50a826"
+      "sha256_lf": "0cc3b8052f663b66be30b48252fcec83e56c17588250445d56673e317614a5a4"
     },
     {
       "path": "internal/dnsparser/parser_lite_test.go",
@@ -998,7 +998,7 @@
     },
     {
       "path": "internal/dnsparser/response.go",
-      "sha256_lf": "a4340b343e1ff4303244dc784960fe82c80c74d0ba4c176c68f6eee5516bfbe7"
+      "sha256_lf": "b0d90b9632a20e918b1db0d70eca1bd09b9fa0a4459dfce32cd9da5c39a2290a"
     },
     {
       "path": "internal/dnsparser/response_budget.go",
@@ -1138,7 +1138,7 @@
     },
     {
       "path": "internal/fragmentstore/store.go",
-      "sha256_lf": "cedcb5a5567e1a1cb10aa66e3512120a9cd87803365ceff23aa659fddaaea7d4"
+      "sha256_lf": "0ad3566eb600a52779ac4ad7401978d9a621232b8e59e77d4a28235f3b752e02"
     },
     {
       "path": "internal/fragmentstore/store_test.go",
@@ -1166,11 +1166,11 @@
     },
     {
       "path": "internal/mlq/mlq.go",
-      "sha256_lf": "952859ab3753759c9bee7214347a69f45c45522cc5582160b99580b9ef7e318a"
+      "sha256_lf": "887d4364ba9eed88045b30382defde4f98f3bac4d833ed334b5802460452c591"
     },
     {
       "path": "internal/mlq/mlq_test.go",
-      "sha256_lf": "07f95c6783ab861cd2cb1b5d5ecdf6b95c854e3f33507dbc6093341e261e4f98"
+      "sha256_lf": "0a9e0a5a9e4f18512dc7272fffcebba82000792ca59acf4248ada1d2be52e484"
     },
     {
       "path": "internal/netutil/localip.go",
@@ -1186,11 +1186,11 @@
     },
     {
       "path": "internal/security/autodetect_test.go",
-      "sha256_lf": "0fcfb5181c4c2fcbca8db385a5155fcb3149d76d1f3d05f81076b33ba9f01830"
+      "sha256_lf": "00cc0240037b67bbe5df7c3b3dfbd09ad45cc0977d200bae4a4e262316049fe0"
     },
     {
       "path": "internal/security/codec.go",
-      "sha256_lf": "c43e0ba502227b2fde4cbe36f5fff84f1f9e4c109367ad8297fed5fdbc6c09ab"
+      "sha256_lf": "778e5fc36ce4a9e80da243e89e066b1b846320725da4f91edc6cb1a6b6469dcd"
     },
     {
       "path": "internal/security/codec_test.go",
@@ -1202,7 +1202,7 @@
     },
     {
       "path": "internal/security/encryption_key.go",
-      "sha256_lf": "e0b3cdcf47e647eb4942f7f489b0fbca0be0b6e54905cc7994edb78026c338b5"
+      "sha256_lf": "b2c0681b5fe04fa103ad54f67a4b2b6449ce7136a77f31b2ac6f77d73ffea0ad"
     },
     {
       "path": "internal/security/encryption_key_test.go",
@@ -1258,7 +1258,7 @@
     },
     {
       "path": "internal/udpserver/dns_tunnel.go",
-      "sha256_lf": "9cc3ae2f3ee0886c7457419a9fd036ea4780fcf8a139dc7b0d3e460c9be6e04c"
+      "sha256_lf": "14e39924ee1d0d8a1164c871febde7242e0c523018add6416ccd2912e07161f3"
     },
     {
       "path": "internal/udpserver/dns_tunnel_cap_test.go",
@@ -1282,7 +1282,7 @@
     },
     {
       "path": "internal/udpserver/downstream_security_test.go",
-      "sha256_lf": "0e48dddb8703125a86302cf22715f2468185d48bec07f33657ed97c87842e368"
+      "sha256_lf": "db6a3a00f48c05148c4d4a922596988719508d047a07e6eed5680ac48d808202"
     },
     {
       "path": "internal/udpserver/embedded.go",
@@ -1329,6 +1329,10 @@
       "sha256_lf": "32f46cdf292c64bf78f145e4f3b0ff63f6c13ba5e8f912f47212890552b92145"
     },
     {
+      "path": "internal/udpserver/rate_limit.go",
+      "sha256_lf": "f864b49ea322ed4cff26ffe8418d2e66a511ad805ee4f8c8a5dce28f99e37472"
+    },
+    {
       "path": "internal/udpserver/response_budget.go",
       "sha256_lf": "da6f49b3954e6df2045dc4cde0e92c7251a3834e8287b5f31543dc4d11ea72df"
     },
@@ -1350,7 +1354,7 @@
     },
     {
       "path": "internal/udpserver/server.go",
-      "sha256_lf": "87820e1022f8bc69a0d3aa5f1fb6229934b30eaaa5a76ca5b197a225545f2b95"
+      "sha256_lf": "0a2757c33c4eeba0d37ec90e502665fc042e5412c316d52cd04b97a51fc47ec6"
     },
     {
       "path": "internal/udpserver/server_admission.go",
@@ -1374,7 +1378,7 @@
     },
     {
       "path": "internal/udpserver/server_doh.go",
-      "sha256_lf": "cea10dfa8d30a05a17e0ff5ff1be4dfeb19eba64193ff54f2c11f4502209d479"
+      "sha256_lf": "e2c3e06accbae27bd218650011dae5bd6474128dc9587b8d68572ce7734cddfb"
     },
     {
       "path": "internal/udpserver/server_doh_coexist.go",
@@ -1394,7 +1398,7 @@
     },
     {
       "path": "internal/udpserver/server_ingress.go",
-      "sha256_lf": "09418aa518f0ca8d8f3110547851b35b8bf7eccf6de15fb81ec13915b14b4f3b"
+      "sha256_lf": "9c33be70c71a943087a52a94ae5cc4698acf099bc7f00ba0be6c05766a0983cf"
     },
     {
       "path": "internal/udpserver/server_ipv6_abuse_test.go",
@@ -1422,7 +1426,7 @@
     },
     {
       "path": "internal/udpserver/server_runtime.go",
-      "sha256_lf": "5703b5b7c6d7c8e7333e9759b876c83345cf103acf1b199be0774b8ccf16521f"
+      "sha256_lf": "cfdc93b8f467391174c849efadbdb19785aa74c40767a4ff09a0172a5db90afd"
     },
     {
       "path": "internal/udpserver/server_session.go",
@@ -1438,7 +1442,7 @@
     },
     {
       "path": "internal/udpserver/server_tcp.go",
-      "sha256_lf": "890a1b1f70923d1e7da9f59adbf7b05c8b988f23ff312e68c36fefe96889b76e"
+      "sha256_lf": "831fb3201755bb71b5fd102249a69959cb269c29d5b33912863dbe0a86e57d03"
     },
     {
       "path": "internal/udpserver/server_tcp_test.go",
@@ -1446,7 +1450,7 @@
     },
     {
       "path": "internal/udpserver/server_tls.go",
-      "sha256_lf": "727e7777d7878a129d5eeb14e1bd3be8050bfe65ee655915b06041f571fdf340"
+      "sha256_lf": "303b0f09ec6d5e3a457a6a8bd235ec54799ea5dccea78e91d3434ffb5be22b3e"
     },
     {
       "path": "internal/udpserver/server_tls_listener.go",
@@ -1458,7 +1462,7 @@
     },
     {
       "path": "internal/udpserver/session.go",
-      "sha256_lf": "1360d608730c75a16bdde89f98bc3fa0ab847c5c757cb9dcb22e558f9dbe84c8"
+      "sha256_lf": "022d078b8e5c1ba9eb662e1d97dd0d3592aa738e04201977430ab3fd935da629"
     },
     {
       "path": "internal/udpserver/session_cleanup_test.go",
@@ -1482,7 +1486,7 @@
     },
     {
       "path": "internal/udpserver/socks5_upstream.go",
-      "sha256_lf": "33b9be1ad16025b7a069d422c43095e07d045bcc2b3121151dc2b1f347d97b63"
+      "sha256_lf": "07f24d6d3338d7f4e3dc1cc0d1a59343e0238b39e745561992f5711fc77050af"
     },
     {
       "path": "internal/udpserver/socks5_watchdog_test.go",
@@ -1498,11 +1502,11 @@
     },
     {
       "path": "internal/udpserver/stream_server.go",
-      "sha256_lf": "1195d9923c67641041f85248310651d7665ffb8e402ba8a4fbadda96398920cd"
+      "sha256_lf": "6af43f940959ef24577ba9327c1cdf72682b42d58ce3d193701bd96c08aac560"
     },
     {
       "path": "internal/udpserver/stream_syn_test.go",
-      "sha256_lf": "0d9813a49caf5a3ce95fb92bafef5e217cd2040c4e687a841c642801682d44d2"
+      "sha256_lf": "cf0248da06a76727711e794dcacd7c758e43f9634fd1e41425b71478580276f4"
     },
     {
       "path": "internal/udpserver/transport_matrix_test.go",
@@ -1654,7 +1658,7 @@
     },
     {
       "path": "server_config.toml.simple",
-      "sha256_lf": "cbf932ba627236059ebf6ad8ec7ce98b89810eb2181df6243410980594657815"
+      "sha256_lf": "6e7230fa469d0004698ad629097df4da293c1e022a356d734bb5150b5dfc87a1"
     },
     {
       "path": "server_docker_install.sh",
