@@ -58,7 +58,9 @@ export function TunnelLatency({ connected, sessionKey, allowOverlap = false }: {
     return () => window.clearInterval(timer);
   }, [connected]);
 
-  const visible = retainSamples(samples, now);
+  // Never render samples from a previous session while disconnected,
+  // even before the effect above clears them.
+  const visible = connected ? retainSamples(samples, now) : [];
   const stats = summarizeLatency(visible);
   const geometry = latencyGeometry(visible, now);
   const hasData = geometry.points.some(point => point.y !== null);
