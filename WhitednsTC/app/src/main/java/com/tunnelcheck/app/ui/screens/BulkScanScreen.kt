@@ -34,9 +34,18 @@ fun BulkScanScreen(state: RootUiState, onScan: (String, String) -> Unit, onCance
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.readBytes().toString(Charset.forName("UTF-8"))
+                val limit = 1024 * 1024
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val read = stream.read(chunk)
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                    require(buffer.size() <= limit) { "import file too large (max 1 MiB)" }
+                }
+                val bytes = buffer.toByteArray()
+                bytes.toString(Charset.forName("UTF-8"))
             } ?: error(state.text.unableToOpenFile)
         }.onSuccess { imported ->
             text = imported

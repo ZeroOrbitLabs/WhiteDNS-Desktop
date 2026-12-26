@@ -12,7 +12,7 @@ on:
       - "desktop-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -59,8 +59,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
           submodules: recursive
 
       - name: Resolve desktop version
@@ -76,7 +77,7 @@ jobs:
           echo "VITE_APP_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "1.26.9"
           cache: true
@@ -87,7 +88,7 @@ jobs:
             Soar/go.sum
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           cache: npm
@@ -242,14 +243,14 @@ jobs:
 
       - name: Upload Arch Linux package
         if: matrix.kind == 'linux' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: whitedns-desktop-archlinux-x64
           path: desktop/build/releases/whitedns-desktop-*.pkg.tar.zst
           if-no-files-found: error
 
       - name: Upload package
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.artifact }}
           path: ${{ steps.archive.outputs.paths }}
@@ -257,7 +258,7 @@ jobs:
 
       - name: Upload Linux installers
         if: matrix.kind == 'linux'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.artifact }}-installers
           path: ${{ steps.archive.outputs.release_paths }}
@@ -265,7 +266,7 @@ jobs:
 
       - name: Upload GitHub Release assets
         if: startsWith(github.ref, 'refs/tags/desktop-v')
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: release-${{ matrix.artifact }}
           path: ${{ steps.archive.outputs.release_paths }}
@@ -273,6 +274,8 @@ jobs:
 
   publish:
     name: Publish release assets
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: build
     # Matches the Linux build jobs. ubuntu-22.04 stopped being allocatable and
@@ -280,14 +283,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download packages
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           pattern: release-*
           path: release-assets
           merge-multiple: true
 
       - name: Download Arch Linux package
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: whitedns-desktop-archlinux-x64
           path: release-assets
@@ -300,7 +303,7 @@ jobs:
         run: sha256sum * > SHA256SUMS.txt
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-assets/*
           # Ship as a draft so release notes can be reviewed before it goes public.

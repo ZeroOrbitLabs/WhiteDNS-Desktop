@@ -460,7 +460,7 @@ func (ss *srvSession) onQuery(q *query, addr net.Addr, p []byte) {
 		ss.srv.noData(q, addr)
 		return
 	}
-	dbg("srv q pn=%d plain=%x", pn, plain)
+	dbg("srv q pn=%d plainLen=%d", pn, len(plain))
 	limitClass, holdClass := int(plain[0]&0x0F), int(plain[0]>>4)
 	ss.rxData = false
 	fresh, err := ss.receive(pn, plain[1:], now)
@@ -590,7 +590,7 @@ func (ss *srvSession) answerPktLocked(hq *heldQuery, now time.Time) (sendItem, *
 	if budget > 0 {
 		plain[1] = byte(min(ss.pendingBytes()/budget, 255))
 	}
-	dbg("srv answer pn=%d up=%d plain=%x", pn, hq.upPN, plain)
+	dbg("srv answer pn=%d up=%d plainLen=%d", pn, hq.upPN, len(plain))
 	payload := ss.seal.sealDown(pn, hq.upPN, plain)
 	return sendItem{msg: appendAnswer(make([]byte, 0, hq.limit), hq.q, rcodeOK, payload), addr: hq.addr, qsize: hq.q.size}, pkt
 }
@@ -642,7 +642,7 @@ func (ss *srvSession) serveStream(st *stream) {
 	c := &Conn{st: st}
 	c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	addr, err := readAddr(c)
-	dbg("srv stream %d addr=%q err=%v", st.id, addr, err)
+	dbg("srv stream %d dial failed err=%v", st.id, err)
 	c.SetReadDeadline(time.Time{})
 	if err != nil {
 		// No usable destination (malformed, or none in 30 s): refuse the stream as unreachable.

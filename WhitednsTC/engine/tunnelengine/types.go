@@ -13,6 +13,9 @@ type ScanRequest struct {
 	EnableDNS         bool     `json:"enableDns"`
 	EnableWebSocket   bool     `json:"enableWebSocket"`
 	AllowInsecureCert bool     `json:"allowInsecureCert"`
+	// AllowCleartextProbe permits plain HTTP/WS probes. Default false:
+	// probes use HTTPS/WSS so the scan itself is not cleartext-fingerprintable.
+	AllowCleartextProbe bool `json:"allowCleartextProbe,omitempty"`
 }
 
 type BatchRequest struct {

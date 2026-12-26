@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## Unreleased (2026-12-26 audit)
+- 54 confirmed audit findings fixed (1 critical, 9 high, 33 medium, 11 low) plus 6 suspected items investigated; see CHANGELOG Unreleased entry. Residuals: session cookie stays 8-bit (authenticity no longer depends on it under AEAD), Soar handshake transcript lacks zone (upstream protocol change), CottenMax label session binding enforced via 5-minute expiry and replay cap.
+
 ## 1.4.22
 - Soar display: loss no longer shows 0% when probes are actually failing (overlapping display probes for Soar's slower tunnel, one-decimal loss), and ping / country-server no longer stay empty (longer display-probe budget and automatic country retry for Soar). Display only; no connection logic changed.
 - New app logo: official WhiteDNS globe inside a modern shield.

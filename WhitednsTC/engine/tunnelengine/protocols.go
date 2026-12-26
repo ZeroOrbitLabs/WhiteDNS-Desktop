@@ -56,7 +56,7 @@ func testTLS(ctx context.Context, req ScanRequest, timeout time.Duration) TLSRes
 		ServerName:         host,
 		NextProtos:         []string{"h3", "h2", "http/1.1"},
 		InsecureSkipVerify: req.AllowInsecureCert,
-		MinVersion:         tls.VersionTLS10,
+		MinVersion:         tls.VersionTLS12,
 	}
 	d := net.Dialer{Timeout: timeout}
 	raw, err := d.DialContext(ctx, "tcp", endpoint(req.Host, req.Port))
@@ -91,13 +91,13 @@ func testTLS(ctx context.Context, req ScanRequest, timeout time.Duration) TLSRes
 }
 
 func testHTTP(ctx context.Context, req ScanRequest, timeout time.Duration) HTTPResult {
-	scheme := "http"
-	if req.Port == 443 || req.Port == 8443 || req.Port == 2053 {
-		scheme = "https"
+	scheme := "https"
+	if req.AllowCleartextProbe && req.Port != 443 && req.Port != 8443 && req.Port != 2053 {
+		scheme = "http"
 	}
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: timeout}).DialContext,
-		TLSClientConfig:       &tls.Config{ServerName: chooseSNI(req), InsecureSkipVerify: req.AllowInsecureCert, NextProtos: []string{"h2", "http/1.1"}},
+		TLSClientConfig:       &tls.Config{ServerName: chooseSNI(req), InsecureSkipVerify: req.AllowInsecureCert, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
 		ForceAttemptHTTP2:     true,
 		DisableKeepAlives:     true,
 		IdleConnTimeout:       timeout,
@@ -156,8 +156,8 @@ func testWebSocket(ctx context.Context, req ScanRequest, timeout time.Duration) 
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(timeout))
 	conn := raw
-	if req.Port == 443 || req.Port == 8443 {
-		tlsConn := tls.Client(raw, &tls.Config{ServerName: chooseSNI(req), InsecureSkipVerify: req.AllowInsecureCert, NextProtos: []string{"http/1.1"}})
+	if !req.AllowCleartextProbe || req.Port == 443 || req.Port == 8443 {
+		tlsConn := tls.Client(raw, &tls.Config{ServerName: chooseSNI(req), InsecureSkipVerify: req.AllowInsecureCert, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			return WSResult{ErrorCategory: classifyErr(err)}
 		}

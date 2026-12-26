@@ -1154,7 +1154,7 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 	dup := allowDup && pkt != nil && len(pkt.streams) > 0 && p.verified && !cs.hasData()
 	payload := cs.seal.sealUp(cs.sid, pn, plain)
 	cs.mu.Unlock()
-	dbg("cli send pn=%d path=%s plain=%x", pn, p.addr, plain)
+	dbg("cli send pn=%d path=%s plainLen=%d", pn, p.addr, len(plain))
 
 	timeout := p.rto()
 	if !data {
@@ -1310,7 +1310,7 @@ func (c *Client) onAnswer(msg []byte) {
 	if q.poll {
 		p.maxPollAnswered = max(p.maxPollAnswered, q.seq+1)
 	}
-	dbg("cli recv pn=%d for up=%d plain=%x", pn, q.pn, plain)
+	dbg("cli recv pn=%d for up=%d plainLen=%d", pn, q.pn, len(plain))
 	held := time.Duration(plain[0]) * 10 * time.Millisecond
 	cs.backlog = int(plain[1])
 	if _, err := cs.receive(pn, plain[2:], now); err != nil {

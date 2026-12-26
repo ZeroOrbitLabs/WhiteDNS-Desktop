@@ -117,3 +117,6 @@ desktop/cores/*
 /CottenDNS/docs/IRAN_DNS_RESILIENCE.md
 /desktop/COTTENMAX_BETA.md
 /desktop/COTTENMAX_INTEGRATION.md
+
+# local build outputs
+Soar/whitedns-soar

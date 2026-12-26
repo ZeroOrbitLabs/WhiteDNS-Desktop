@@ -98,6 +98,9 @@ func normalizeRequest(req ScanRequest) ScanRequest {
 	if req.TimeoutMillis <= 0 {
 		req.TimeoutMillis = 3500
 	}
+	if req.TimeoutMillis > 30000 {
+		req.TimeoutMillis = 30000
+	}
 	if req.Retries <= 0 {
 		req.Retries = 3
 	}

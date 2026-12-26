@@ -6,5 +6,8 @@
   "wrapper_commit": "29a97156c25f5e1838be115a7e6398070f6300d7",
   "directory": "Soar",
   "notes": "Embedded engine is Lantern Soar v0.2.6 (latest upstream tag) with WhiteDNS transport fixes. See Soar/third_party/soar/WHITEDNS_CHANGES.md and LICENSE.",
-  "commit": "2a113bf20907a305c6bfb4b0f49141a88a10b5ce"
+  "commit": "2a113bf20907a305c6bfb4b0f49141a88a10b5ce",
+  "local_tree_sha256": "8db063c9bb8c1a372de7d735741f8b2f1e2ef67ef88865cfca31e5b6eb354187",
+  "local_tree_recorded": "2026-12-26 security hardening (audit-20261226); hash over sorted path+content of tracked and new files in the directory",
+  "local_patch_summary": "3 files changed, 41 insertions(+), 9 deletions(-)"
 }

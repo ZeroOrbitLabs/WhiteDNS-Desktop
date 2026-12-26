@@ -429,11 +429,33 @@ func (p *proxy) handle(ctx context.Context, local net.Conn) {
 	}()
 	reply(0)
 	_ = local.SetDeadline(time.Time{})
+	// Idle relay timeout: a silent connection must not hold a SOCKS slot
+	// forever. Ten minutes without bytes in either direction closes it.
+	activity := &atomic.Int64{}
+	activity.Store(time.Now().UnixNano())
+	idleDone := make(chan struct{})
+	defer close(idleDone)
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-idleDone:
+				return
+			case now := <-ticker.C:
+				if now.UnixNano()-activity.Load() > int64(10*time.Minute) {
+					_ = local.Close()
+					_ = remote.Close()
+					return
+				}
+			}
+		}
+	}()
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, err := io.Copy(&countWriter{writer: remote, count: &p.upload}, local)
+		_, err := io.Copy(&countWriter{writer: remote, count: &p.upload, activity: activity}, local)
 		if half, ok := remote.(interface{ CloseWrite() error }); ok {
 			_ = half.CloseWrite()
 		}
@@ -442,7 +464,7 @@ func (p *proxy) handle(ctx context.Context, local net.Conn) {
 			_ = local.Close()
 		}
 	}()
-	_, err = io.Copy(&countWriter{writer: local, count: &p.download}, remote)
+	_, err = io.Copy(&countWriter{writer: local, count: &p.download, activity: activity}, remote)
 	if half, ok := local.(interface{ CloseWrite() error }); ok {
 		_ = half.CloseWrite()
 	}
@@ -456,13 +478,17 @@ func (p *proxy) handle(ctx context.Context, local net.Conn) {
 }
 
 type countWriter struct {
-	writer io.Writer
-	count  *atomic.Int64
+	writer   io.Writer
+	count    *atomic.Int64
+	activity *atomic.Int64
 }
 
 func (w *countWriter) Write(data []byte) (int, error) {
 	n, err := w.writer.Write(data)
 	w.count.Add(int64(n))
+	if w.activity != nil && n > 0 {
+		w.activity.Store(time.Now().UnixNano())
+	}
 	return n, err
 }
 
@@ -688,9 +714,15 @@ func run(ctx context.Context, args []string) error {
 	decoder := json.NewDecoder(io.LimitReader(f, 65536))
 	decoder.DisallowUnknownFields()
 	err = decoder.Decode(&cfg)
+	if err == nil && decoder.More() {
+		err = errors.New("trailing data")
+	}
 	_ = f.Close()
 	if err != nil {
 		return errors.New("invalid Soar engine JSON configuration")
+	}
+	if cfg.Username == "" {
+		fmt.Fprintln(os.Stderr, "WARNING: Soar SOCKS listener has no authentication; it is loopback-only, but any local process can use the tunnel. Enable SOCKS authentication in the app settings.")
 	}
 	if err := cfg.validate(); err != nil {
 		return err

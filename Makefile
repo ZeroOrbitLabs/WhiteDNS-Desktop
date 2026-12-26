@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-DEFAULT_VERSION := 1.1.4
+DEFAULT_VERSION := 1.4.22
 VERSION_FROM_ARGS := $(shell set -- $(MAKECMDGOALS); while [ "$$1" != "" ]; do if [ "$$1" = "--version" ]; then shift; if [ "$$1" != "" ]; then printf '%s' "$$1"; fi; exit; fi; shift; done)
 VERSION ?= $(if $(VERSION_FROM_ARGS),$(VERSION_FROM_ARGS),$(DEFAULT_VERSION))
 APP_VERSION := $(strip $(VERSION))
@@ -98,7 +98,8 @@ test-desktop:
 test-masterdns:
 	cd MasterDnsVPN && go test ./...
 
-test-stormdns: test-masterdns
+test-stormdns:
+	cd StormDNS && go test ./...
 
 test-cottendns:
 	cd CottenDNS && go test ./...

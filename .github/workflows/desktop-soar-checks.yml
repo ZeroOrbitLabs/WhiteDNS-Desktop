@@ -13,14 +13,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.9'
           cache-dependency-path: |
             desktop/go.sum
             Soar/go.sum
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
@@ -51,7 +53,7 @@ jobs:
           node desktop/frontend/scripts/latency-test.cjs
           DESKTOP_SCREENSHOTS="$DESKTOP_SCREENSHOTS/dashboard" node desktop/frontend/scripts/dashboard-ui-test.cjs
           DESKTOP_SCREENSHOTS="$DESKTOP_SCREENSHOTS/responsive-dashboard" node desktop/frontend/scripts/approved-design-ui-test.cjs
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: desktop-soar-interface
@@ -61,8 +63,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.9'
           cache-dependency-path: Soar/go.sum
@@ -70,7 +74,7 @@ jobs:
         run: go -C Soar test ./... -count=1 -timeout=180s
       - name: Repeat Windows UDP path-loss regression
         run: go -C Soar test -run '^TestConservativeHTTPSRecoversAfterOneDNSPathIsBlocked$' -count=12 -timeout=180s
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm

@@ -51,8 +51,9 @@ android {
 }
 
 dependencies {
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
-
+    // No local .aar fileTree: an unverified binary dropped into libs/ must
+    // never become a trusted dependency silently. Add AARs only with a
+    // pinned checksum recorded in vendor/ and verified in CI.
     implementation(platform("androidx.compose:compose-bom:2024.06.00"))
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.compose.material3:material3")

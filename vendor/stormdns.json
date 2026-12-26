@@ -3,5 +3,8 @@
   "commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b",
   "directory": "StormDNS",
   "update": "Updated embedded StormDNS to latest upstream a9a8e92 (2026-10-23), matching the production server; local Desktop patches preserved (prepared-domain cache, resolver classification/runtime state, scanner, stream admission). Upstream adds NS/CNAME/SRV/RANDOM/AUTO tunnel query types.",
-  "base_commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b"
+  "base_commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b",
+  "local_tree_sha256": "c92722a3623f8f3773e802bed908ed9cdf27264524ddf88251b3f9bfce073628",
+  "local_tree_recorded": "2026-12-26 security hardening (audit-20261226); hash over sorted path+content of tracked and new files in the directory",
+  "local_patch_summary": "30 files changed, 858 insertions(+), 385 deletions(-)"
 }

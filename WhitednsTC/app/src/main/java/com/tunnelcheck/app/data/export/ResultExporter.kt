@@ -8,10 +8,16 @@ import javax.inject.Inject
 class ResultExporter @Inject constructor() {
     fun txt(results: List<EndpointResult>) = results.joinToString("\n") { "${it.endpoint} ${it.grade} ${it.classification} rtt=${it.rttMs}ms stability=${it.stability}%" }
 
+    private fun csvCell(value: Any): String {
+        val text = value.toString()
+        val safe = if (text.firstOrNull() in listOf('=', '+', '-', '@', '\t', '\r')) "'$text" else text
+        return "\"" + safe.replace("\"", "\"\"") + "\""
+    }
+
     fun csv(results: List<EndpointResult>): String = buildString {
         appendLine("endpoint,tcp,tls,ws,udp,quic,dns,rtt_ms,jitter_ms,packet_loss,stability,score,grade,classification,confidence")
         results.forEach {
-            appendLine(listOf(it.endpoint, it.tcp, it.tls, it.webSocket, it.udp, it.quic, it.dns, it.rttMs, it.jitterMs, it.packetLoss, it.stability, it.score, it.grade, it.classification, it.confidence).joinToString(","))
+            appendLine(listOf(it.endpoint, it.tcp, it.tls, it.webSocket, it.udp, it.quic, it.dns, it.rttMs, it.jitterMs, it.packetLoss, it.stability, it.score, it.grade, it.classification, it.confidence).joinToString(",") { cell -> csvCell(cell) })
         }
     }
 
@@ -30,7 +36,7 @@ class ResultExporter @Inject constructor() {
                 .put("jitter", it.jitterMs)
                 .put("packetLoss", it.packetLoss)
                 .put("stability", it.stability)
-                .put("score", it.grade)
+                .put("score", it.score)
                 .put("classification", it.classification)
                 .put("confidence", it.confidence))
         }
