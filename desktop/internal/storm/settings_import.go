@@ -464,7 +464,11 @@ func SettingsImportWarnings(profile model.SettingsProfile) []string {
 			continue
 		}
 		clean := filepath.Clean(path)
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		// Imported profiles may come from another OS: treat POSIX and
+		// Windows absolute forms as absolute on every platform.
+		abs := filepath.IsAbs(clean) || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "\\") ||
+			(len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+		if abs || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.HasPrefix(path, "../") || strings.HasPrefix(path, "..\\") {
 			warnings = append(warnings, fmt.Sprintf("Imported file path %q points outside the app directory and will be read/written there.", path))
 		}
 	}

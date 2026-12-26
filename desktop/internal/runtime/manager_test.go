@@ -1746,16 +1746,22 @@ func TestHelperLookupExactNamesAndNoChmod(t *testing.T) {
 	if _, ok := findClientBinaryInDir(dir); ok {
 		t.Fatal("substring lookalike helper accepted")
 	}
-	exact := filepath.Join(dir, "masterdns-client")
+	exactName := "masterdns-client"
+	if goruntime.GOOS == "windows" {
+		exactName += ".exe"
+	}
+	exact := filepath.Join(dir, exactName)
 	if err := os.WriteFile(exact, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if isExecutableFile(exact) {
-		t.Fatal("non-executable accepted")
-	}
-	info, _ := os.Stat(exact)
-	if info.Mode()&0o111 != 0 {
-		t.Fatal("isExecutableFile chmodded the file")
+	if goruntime.GOOS != "windows" {
+		if isExecutableFile(exact) {
+			t.Fatal("non-executable accepted")
+		}
+		info, _ := os.Stat(exact)
+		if info.Mode()&0o111 != 0 {
+			t.Fatal("isExecutableFile chmodded the file")
+		}
 	}
 	if err := os.Chmod(exact, 0o755); err != nil {
 		t.Fatal(err)

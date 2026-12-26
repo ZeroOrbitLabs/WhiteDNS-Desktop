@@ -60,7 +60,7 @@ const server=http.createServer((req,res)=>{const relative=decodeURIComponent(new
   assert.ok(await page.evaluate(()=>window.testCalls.some(c=>c[0]==='import'&&c[2]===false)));
   await page.getByRole('button',{name:'Import',exact:true}).click();await dialog.getByRole('textbox',{name:'Profiles',exact:true}).fill('http://panel.example.org/sub/test');
   assert.ok(await dialog.getByRole('button',{name:'Import',exact:true}).isDisabled());
-  await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'Import',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  await dialog.getByRole('checkbox',{name:/Allow unencrypted HTTP/}).check();await dialog.getByRole('button',{name:'Import',exact:true}).click();await dialog.waitFor({state:'hidden'});
   assert.ok(await page.evaluate(()=>window.testCalls.some(c=>c[0]==='import'&&c[2]===true)));
   await page.screenshot({path:path.join(out,'subscriptions-desktop-1440.png'),fullPage:true});
   await page.locator('tr[role=button]').filter({hasText:'Soar Test'}).click();await dialog.waitFor();
