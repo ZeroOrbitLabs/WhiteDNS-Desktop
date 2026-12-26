@@ -2,7 +2,7 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
-## Unreleased — 2026-12-26 security audit hardening
+## desktop-v1.4.23 — 2026-12-26
 
 - Full fresh audit of every layer (54 confirmed findings) fixed across engines, desktop, build/CI, Soar and Android, each category reviewed to explicit approval by Claude Opus 5.6. Highlights: AEAD (method 5) is now the default everywhere and Cotten auto-detect never downgrades below the configured class; Master/Storm downstream is encrypted+authenticated via negotiated flag (client+server must update together); SSRF, replay, rate-limit, fragment/MLQ/queue caps, parser hardening; desktop Connected requires tunnel proof, managed-path-only deletion/helper execution, single-instance lock, log redaction wired, TUN bypass /32 only; Xray/linuxdeploy/Gradle downloads checksum-pinned, CI actions SHA-pinned with least-privilege tokens.
 - Known residuals are documented in the audit fixes report: 8-bit session cookie width (needs separate protocol negotiation), Soar zone-in-transcript (upstream protocol break), CottenMax descriptor session binding enforced by expiry+replay cap.
