@@ -5,6 +5,7 @@ export GOTOOLCHAIN ?= go1.26.9
 APP_NAME := WhiteDNS Desktop
 DEFAULT_VERSION := $(shell sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' frontend/package.json)
 VERSION_FROM_ARGS := $(shell set -- $(MAKECMDGOALS); while [ "$$1" != "" ]; do if [ "$$1" = "--version" ]; then shift; if [ "$$1" != "" ]; then printf '%s' "$$1"; fi; exit; fi; shift; done)
+$(if $(DEFAULT_VERSION),,$(error cannot read version from frontend/package.json))
 VERSION ?= $(if $(VERSION_FROM_ARGS),$(VERSION_FROM_ARGS),$(DEFAULT_VERSION))
 APP_VERSION := $(strip $(VERSION))
 export VERSION := $(APP_VERSION)
@@ -38,7 +39,7 @@ LINUX_WAILS_TAG_FLAGS :=
 endif
 LINUX_WEBKIT ?= $(if $(findstring webkit2_41,$(LINUX_GO_TAGS)),4.1,4.0)
 LINUX_PACKAGE_FORMATS ?= deb,rpm
-LINUX_ASSET_SUFFIX ?= linux-$(LINUX_CLIENT_ARCH)$(if $(filter 4.1,$(LINUX_WEBKIT)),-webkit41,)
+LINUX_ASSET_SUFFIX ?= linux-$(LINUX_CLIENT_ARCH)
 LINUX_PACKAGE_OUTPUT_DIR ?= build/releases
 LINUX_DOCKER ?= docker
 LINUX_DOCKER_IMAGE ?= golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
@@ -143,7 +144,8 @@ all: validate-version check-linux-builder prepare-package
 				$(MAKE) stage-artifacts PLATFORM="all/$$name"; \
 			done; \
 		else \
-			printf 'Skipping macOS packages: Wails macOS packaging must run on a macOS host; current host is %s.\n' "$(GOOS_VALUE)" >&2; \
+			printf 'macOS packages requested (ALL_MACOS_PLATFORMS=%s) but Wails macOS packaging must run on a macOS host; current host is %s. Set ALL_MACOS_PLATFORMS= to explicitly skip macOS.\n' "$(ALL_MACOS_PLATFORMS)" "$(GOOS_VALUE)" >&2; \
+			exit 1; \
 		fi; \
 	fi
 	@set -e; \
@@ -269,6 +271,7 @@ prepare-embedded-platform:
 	fi
 	$(MAKE) masterdns-client-target TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)"
 	$(MAKE) cottendns-client-target TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)"
+	$(MAKE) soar-client-target TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)"
 	$(MAKE) xray-core-target TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)"
 	@set -e; \
 	core="xray-$(TARGET_GOOS)-$(TARGET_GOARCH)"; \
@@ -318,7 +321,7 @@ prepare-embedded-macos-cores:
 	$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH="$(MACOS_CLIENT_ARCH)"
 
 package-mac: validate-version prepare-macos-go-env frontend-build
-	@case "darwin/universal" in \
+	@set -e; case "$(MACOS_PLATFORMS)" in \
 		*universal*) \
 			$(MAKE) prepare-embedded-client TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
 			$(MAKE) prepare-embedded-core TARGET_GOOS=darwin TARGET_GOARCH=amd64; \
@@ -332,10 +335,9 @@ package-mac: validate-version prepare-macos-go-env frontend-build
 			cp build/verify-clients/*-darwin-amd64 clients/ && rm -rf build/verify-clients; \
 			;; \
 		*) \
-			target_arch="$(MACOS_CLIENT_ARCH)"; \
 			platform="$(MACOS_PLATFORMS)"; \
-			case "$$platform" in darwin/*) target_arch="$${platform#*/}";; esac; \
-			if [ -z "$$target_arch" ] || [ "$$target_arch" = "universal" ]; then \
+			case "$$platform" in darwin/amd64|darwin/arm64) target_arch="$${platform#*/}";; *) printf 'Invalid macOS platform: %s (want darwin/universal, darwin/amd64 or darwin/arm64)\n' "$$platform" >&2; exit 1;; esac; \
+			if [ -z "$$target_arch" ]; then \
 				printf 'Invalid macOS target architecture: %s\n' "$$target_arch" >&2; \
 				exit 1; \
 			fi; \
@@ -348,7 +350,7 @@ package-mac: validate-version prepare-macos-go-env frontend-build
 	esac
 	$(MAKE) macos-app-bundle
 	$(MAKE) package-assets
-	@set -e; rm -rf build/dmg-root; mkdir -p build/dmg-root build/releases; cp -R "build/bin/$(APP_NAME).app" build/dmg-root/; ln -s /Applications build/dmg-root/Applications; dmg="build/releases/$(RELEASE_ASSET_PREFIX)-$(APP_VERSION)-macos-universal.dmg"; hdiutil create -volname "$(APP_NAME)" -srcfolder build/dmg-root -ov -format UDZO "$$dmg"; hdiutil verify "$$dmg"; cp "$$dmg" "$(MACOS_APP_RESOURCES_DIR)/"; lipo -info "build/bin/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)"; ls -lh "$$dmg"
+	@set -e; rm -rf build/dmg-root; mkdir -p build/dmg-root build/releases; cp -R "build/bin/$(APP_NAME).app" build/dmg-root/; ln -s /Applications build/dmg-root/Applications; case "$(MACOS_PLATFORMS)" in *universal*) dmg_suffix="macos-universal";; darwin/amd64) dmg_suffix="macos-amd64";; darwin/arm64) dmg_suffix="macos-arm64";; *) printf 'Invalid MACOS_PLATFORMS: %s\n' "$(MACOS_PLATFORMS)" >&2; exit 1;; esac; dmg="build/releases/$(RELEASE_ASSET_PREFIX)-$(APP_VERSION)-$$dmg_suffix.dmg"; hdiutil create -volname "$(APP_NAME)" -srcfolder build/dmg-root -ov -format UDZO "$$dmg"; hdiutil verify "$$dmg"; lipo -info "build/bin/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)"; ls -lh "$$dmg"
 
 # Unsigned universal (arm64 + amd64) DMG, like previous fork releases.
 package-mac-dmg:
@@ -430,10 +432,10 @@ package-linux-distros: package-linux
 	APP_NAME="$(APP_NAME)" VERSION="$(APP_VERSION)" PACKAGE_SOURCE_DIR="build/bin" PACKAGE_OUTPUT_DIR="$(LINUX_PACKAGE_OUTPUT_DIR)" LINUX_ARCH="$(LINUX_CLIENT_ARCH)" LINUX_WEBKIT="$(LINUX_WEBKIT)" LINUX_ASSET_SUFFIX="$(LINUX_ASSET_SUFFIX)" LINUX_PACKAGE_FORMATS="$(LINUX_PACKAGE_FORMATS)" ./scripts/package-linux-dist.sh
 
 package-linux-all-docker: validate-version
-	VERSION="$(APP_VERSION)" ALL_LINUX_PLATFORMS="$(ALL_LINUX_PLATFORMS)" LINUX_DOCKER="$(LINUX_DOCKER)" LINUX_DOCKER_IMAGE="$(LINUX_DOCKER_IMAGE)" LINUX_NODE_MAJOR="$(LINUX_NODE_MAJOR)" LINUX_PACKAGE_FORMATS="$(LINUX_PACKAGE_FORMATS)" RELEASE_LDFLAGS="$(RELEASE_LDFLAGS)" HELPER_GO_LDFLAGS="$(HELPER_GO_LDFLAGS)" UPX="$(UPX)" UPX_FLAGS="$(UPX_FLAGS)" ./scripts/build-linux-releases-docker.sh
+	VERSION="$(APP_VERSION)" XRAY_CORE_VERSION="$(XRAY_CORE_VERSION)" ALL_LINUX_PLATFORMS="$(ALL_LINUX_PLATFORMS)" LINUX_DOCKER="$(LINUX_DOCKER)" LINUX_DOCKER_IMAGE="$(LINUX_DOCKER_IMAGE)" LINUX_NODE_MAJOR="$(LINUX_NODE_MAJOR)" LINUX_PACKAGE_FORMATS="$(LINUX_PACKAGE_FORMATS)" RELEASE_LDFLAGS="$(RELEASE_LDFLAGS)" HELPER_GO_LDFLAGS="$(HELPER_GO_LDFLAGS)" UPX="$(UPX)" UPX_FLAGS="$(UPX_FLAGS)" ./scripts/build-linux-releases-docker.sh
 
 package-linux-fedora-rpm-docker: validate-version
-	VERSION="$(APP_VERSION)" LINUX_DOCKER="$(LINUX_DOCKER)" LINUX_CLIENT_ARCH="$(LINUX_CLIENT_ARCH)" RELEASE_LDFLAGS="$(RELEASE_LDFLAGS)" HELPER_GO_LDFLAGS="$(HELPER_GO_LDFLAGS)" UPX="$(UPX)" UPX_FLAGS="$(UPX_FLAGS)" ./scripts/build-fedora-rpm-docker.sh
+	VERSION="$(APP_VERSION)" XRAY_CORE_VERSION="$(XRAY_CORE_VERSION)" LINUX_DOCKER="$(LINUX_DOCKER)" LINUX_CLIENT_ARCH="$(LINUX_CLIENT_ARCH)" RELEASE_LDFLAGS="$(RELEASE_LDFLAGS)" HELPER_GO_LDFLAGS="$(HELPER_GO_LDFLAGS)" UPX="$(UPX)" UPX_FLAGS="$(UPX_FLAGS)" ./scripts/build-fedora-rpm-docker.sh
 
 package-all: all
 
@@ -476,7 +478,7 @@ stage-artifacts:
 				'' \
 				'Use the AppImage on Linux x64 when you want a single-file download without installing a distro package.' \
 				'Use the .deb package on Debian or Ubuntu and the .rpm package on RPM-based distributions when available.' \
-				'For newer RPM distributions, prefer the webkit41 RPM asset.' \
+				'All Linux assets require WebKitGTK 4.1 from your distribution.' \
 				'The tar.gz archive is a portable fallback and requires GTK 3 plus the matching WebKitGTK runtime package from your distribution.' \
 				'' \
 				'Launch the AppImage after making it executable, run "./WhiteDNS Desktop" from this directory, or install a distro package to add a desktop entry.' \
@@ -556,7 +558,8 @@ test-frontend:
 test-masterdns:
 	cd $(MASTERDNS_DIR) && go test ./...
 
-test-stormdns: test-masterdns
+test-stormdns:
+	cd $(ROOT_DIR)/StormDNS && go test ./...
 
 test-cottendns:
 	cd $(COTTENDNS_DIR) && go test ./...
@@ -631,26 +634,18 @@ xray-core-target:
 	core="xray-$(TARGET_GOOS)-$(TARGET_GOARCH)"; \
 	if [ "$(TARGET_GOOS)" = "windows" ]; then core="$$core.exe"; fi; \
 	mkdir -p "$(XRAY_CACHE_DIR)"; \
-	cache_ready=1; \
-	for asset in "$$core" geoip.dat geosite.dat .xray-archive.sha256; do \
-		if [ ! -f "$(XRAY_CACHE_DIR)/$$asset" ]; then cache_ready=0; fi; \
-	done; \
-	if [ "$(TARGET_GOOS)" = "windows" ] && [ ! -f "$(XRAY_CACHE_DIR)/wintun.dll" ]; then cache_ready=0; fi; \
-	if [ "$$cache_ready" = "1" ] && ! grep -q "Xray-" "$(XRAY_CACHE_DIR)/.xray-archive.sha256"; then cache_ready=0; fi; \
-	if [ "$$cache_ready" = "1" ]; then \
-		printf 'Using cached Xray core %s\n' "$(XRAY_CACHE_DIR)/$$core"; \
-	elif [ -f "cores/$$core" ]; then \
+	if python3 ./scripts/verify-xray-cache.py "$(TARGET_GOOS)" "$(TARGET_GOARCH)" "$(XRAY_CACHE_DIR)" "$(XRAY_CORE_VERSION)"; then \
+		printf 'Using verified cached Xray core %s\n' "$(XRAY_CACHE_DIR)/$$core"; \
+	elif python3 ./scripts/verify-xray-cache.py "$(TARGET_GOOS)" "$(TARGET_GOARCH)" cores "$(XRAY_CORE_VERSION)"; then \
 		cp "cores/$$core" "$(XRAY_CACHE_DIR)/$$core"; \
-		if [ -f "cores/geoip.dat" ]; then cp "cores/geoip.dat" "$(XRAY_CACHE_DIR)/geoip.dat"; fi; \
-		if [ -f "cores/geosite.dat" ]; then cp "cores/geosite.dat" "$(XRAY_CACHE_DIR)/geosite.dat"; fi; \
-		if [ "$(TARGET_GOOS)" = "windows" ] && [ -f "cores/wintun.dll" ]; then cp "cores/wintun.dll" "$(XRAY_CACHE_DIR)/wintun.dll"; fi; \
+		cp cores/geoip.dat cores/geosite.dat "$(XRAY_CACHE_DIR)/"; \
+		if [ "$(TARGET_GOOS)" = "windows" ]; then cp cores/wintun.dll "$(XRAY_CACHE_DIR)/wintun.dll"; chmod 644 "$(XRAY_CACHE_DIR)/wintun.dll"; fi; \
 		chmod 755 "$(XRAY_CACHE_DIR)/$$core"; \
-		if [ ! -f "$(XRAY_CACHE_DIR)/geoip.dat" ] || [ ! -f "$(XRAY_CACHE_DIR)/geosite.dat" ] || { [ "$(TARGET_GOOS)" = "windows" ] && [ ! -f "$(XRAY_CACHE_DIR)/wintun.dll" ]; }; then \
-			TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)" XRAY_DEST_DIR="$(XRAY_CACHE_DIR)" XRAY_CORE_VERSION="$(XRAY_CORE_VERSION)" ./scripts/install-xray-core.sh; \
-		fi; \
-		printf 'Cached existing Xray core %s\n' "$(XRAY_CACHE_DIR)/$$core"; \
+		python3 ./scripts/verify-xray-cache.py "$(TARGET_GOOS)" "$(TARGET_GOARCH)" "$(XRAY_CACHE_DIR)" "$(XRAY_CORE_VERSION)"; \
+		printf 'Cached verified existing Xray core %s\n' "$(XRAY_CACHE_DIR)/$$core"; \
 	else \
 		TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)" XRAY_DEST_DIR="$(XRAY_CACHE_DIR)" XRAY_CORE_VERSION="$(XRAY_CORE_VERSION)" ./scripts/install-xray-core.sh; \
+		python3 ./scripts/verify-xray-cache.py "$(TARGET_GOOS)" "$(TARGET_GOARCH)" "$(XRAY_CACHE_DIR)" "$(XRAY_CORE_VERSION)"; \
 	fi
 
 singbox-core:

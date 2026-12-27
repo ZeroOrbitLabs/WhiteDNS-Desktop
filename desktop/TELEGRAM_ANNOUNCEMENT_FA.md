@@ -50,13 +50,13 @@ WhiteDNS Desktop منتشر شد
 
 راهنمای دانلود برای macOS:
 
-برای مک‌های Apple Silicon مثل M1، M2، M3 و مدل‌های جدیدتر، نسخه `macos-arm64.zip` را از Release دانلود کنید. اگر برنامه پیام `The application can't be opened` نشان داد، معمولاً فایل به شکل درست ZIP نشده یا پوشه خام `.app` از Artifacts دانلود شده است؛ نسخه ZIP داخل Release را استفاده کنید.
+برای همه مک‌ها (Apple Silicon و Intel) یک نسخه واحد `macos-universal.dmg` (یا ZIP هم‌نام آن) در Release هست. اگر برنامه پیام `The application can't be opened` نشان داد، معمولاً فایل به شکل درست ZIP نشده یا پوشه خام `.app` از Artifacts دانلود شده است؛ فایل DMG/ZIP داخل Release را استفاده کنید.
 
 راهنمای دانلود برای Linux:
 
 برای بیشتر کاربران Linux روی Intel/AMD، ساده‌ترین انتخاب فایل `.AppImage` است، چون نیاز به نصب بسته DEB یا RPM برنامه ندارد.
 
-برای Debian و Ubuntu می‌توانید فایل `.deb` را دانلود کنید. برای توزیع‌های RPM مثل Fedora یا Rocky، اگر سیستم شما WebKitGTK 4.1 دارد نسخه `linux-amd64-webkit41.rpm` را انتخاب کنید. فایل `tar.gz` هم به‌عنوان حالت عمومی وجود دارد، اما به GTK 3 و WebKitGTK مناسب از خود توزیع نیاز دارد.
+برای Debian و Ubuntu می‌توانید فایل `.deb` را دانلود کنید. برای توزیع‌های RPM مثل Fedora یا Rocky، روی Intel/AMD نسخه `linux-amd64.rpm` و روی ARM64 نسخه `linux-arm64.rpm` را انتخاب کنید. فایل `tar.gz` هم به‌عنوان حالت عمومی وجود دارد. همه نسخه‌های لینوکس به GTK 3 و WebKitGTK 4.1 از خود توزیع نیاز دارند.
 
 نکته مهم:
 Scanner فقط آدرس‌هایی را تست می‌کند که خود کاربر وارد یا Import کرده باشد. از این ابزار برای تست یا اسکن بی‌اجازه سرویس‌ها و شبکه‌های دیگران استفاده نکنید.

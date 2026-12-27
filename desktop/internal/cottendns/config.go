@@ -580,7 +580,11 @@ func parseTOMLValue(raw string) (any, error) {
 	}
 	clean := strings.ReplaceAll(raw, "_", "")
 	if strings.ContainsAny(clean, ".eE") {
-		return strconv.ParseFloat(clean, 64)
+		value, err := strconv.ParseFloat(clean, 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("expected finite number")
+		}
+		return value, nil
 	}
 	value, err := strconv.ParseInt(clean, 10, 64)
 	if err != nil {
@@ -730,14 +734,14 @@ func coerceValue(raw any, kind string) (any, bool) {
 	case "number":
 		switch value := raw.(type) {
 		case float64:
-			return value, true
+			return value, !math.IsNaN(value) && !math.IsInf(value, 0)
 		case int:
 			return float64(value), true
 		case int64:
 			return float64(value), true
 		case string:
 			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-			return parsed, err == nil
+			return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
 		}
 	case "string-list":
 		switch value := raw.(type) {

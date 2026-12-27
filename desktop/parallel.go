@@ -86,7 +86,7 @@ func (a *App) GetParallelTestState() model.ParallelTestState {
 
 func (a *App) GetParallelTestPresetOptions() []model.ParallelTestPresetOption {
 	a.mu.Lock()
-	state := profiles.NormalizeState(a.state)
+	state := model.CloneAppState(profiles.NormalizeState(a.state))
 	a.mu.Unlock()
 	return parallelTestPresetOptions(state, nil)
 }
@@ -96,8 +96,9 @@ func (a *App) SaveParallelTestPresets(presetIDs []string) (model.AppState, error
 	state := profiles.NormalizeStatePreservingRuntime(a.state)
 	options := parallelTestPresetOptions(state, presetIDs)
 	if len(options) == 0 {
+		clone := model.CloneAppState(state)
 		a.mu.Unlock()
-		return state, fmt.Errorf("no auto-tune presets selected")
+		return clone, fmt.Errorf("no auto-tune presets selected")
 	}
 	existingNames := settingsProfileNames(state.SettingsProfiles)
 	for _, option := range options {
@@ -938,15 +939,27 @@ func parallelSpeedTestTransport(cfg storm.LaunchConfig) (*http.Transport, error)
 }
 
 func socksDialContext(dialer proxy.Dialer) func(context.Context, string, string) (net.Conn, error) {
+	if contextDialer, ok := dialer.(proxy.ContextDialer); ok {
+		return contextDialer.DialContext
+	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		type dialResult struct {
 			conn net.Conn
 			err  error
 		}
-		resultCh := make(chan dialResult, 1)
+		// Unbuffered: a buffered send would always be ready and could win
+		// the select after the caller gave up, leaking the connection.
+		resultCh := make(chan dialResult)
 		go func() {
 			conn, err := dialer.Dial(network, address)
-			resultCh <- dialResult{conn: conn, err: err}
+			select {
+			case resultCh <- dialResult{conn: conn, err: err}:
+			case <-ctx.Done():
+				// Caller already gave up; do not leak the connection.
+				if conn != nil {
+					_ = conn.Close()
+				}
+			}
 		}()
 		select {
 		case <-ctx.Done():

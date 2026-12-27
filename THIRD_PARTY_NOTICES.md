@@ -12,7 +12,7 @@ Soar is a project of **Lantern**, not an original WhiteDNS tunneling protocol.
 - WhiteDNS modifications: `Soar/third_party/soar/WHITEDNS_CHANGES.md`.
 - Wrapper and patched engine copied from official WhiteDNS Android 1.6.8, pinned in `vendor/soar.json`. These changes are WhiteDNS modifications, not an upstream Lantern release.
 
-The Soar helper also uses Go and golang.org/x/crypto and golang.org/x/sys under their BSD-style licenses. Their full license texts are included in release packages under `licenses/`.
+The Soar helper also uses Go and golang.org/x/crypto and golang.org/x/sys under their BSD-style licenses. Their full license texts are included in release packages under `licenses/` (inside the Linux AppImage under `usr/share/doc/whitedns-desktop/licenses/`, next to this notice).
 
 ## Other engines and desktop components
 

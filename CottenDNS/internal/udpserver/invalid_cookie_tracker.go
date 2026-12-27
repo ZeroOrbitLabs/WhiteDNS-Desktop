@@ -15,7 +15,6 @@ import (
 type invalidCookieTrackerKey struct {
 	sessionID      uint16
 	expectedCookie uint16
-	packetCookie   uint8
 	state          uint8
 }
 
@@ -38,7 +37,7 @@ func newInvalidCookieTracker() *invalidCookieTracker {
 	}
 }
 
-func (t *invalidCookieTracker) Note(sessionID uint16, lookup sessionLookupResult, known bool, packetCookie uint8, nowUnix int64, windowNanos int64, threshold int) bool {
+func (t *invalidCookieTracker) Note(sessionID uint16, lookup sessionLookupResult, known bool, nowUnix int64, windowNanos int64, threshold int) bool {
 	if t == nil || windowNanos <= 0 || threshold <= 0 {
 		return false
 	}
@@ -48,10 +47,13 @@ func (t *invalidCookieTracker) Note(sessionID uint16, lookup sessionLookupResult
 		expected = uint16(lookup.Cookie)
 	}
 	cutoff := nowUnix - windowNanos
+	// The key deliberately excludes the guessed packet cookie: keying on
+	// it gave every one of the 256 possible guesses its own bucket, so
+	// guessing was never rate-limited. All guesses against one session
+	// share a bucket keyed by the session's real identity.
 	key := invalidCookieTrackerKey{
 		sessionID:      sessionID,
 		expectedCookie: expected,
-		packetCookie:   packetCookie,
 		state:          uint8(lookup.State),
 	}
 

@@ -327,13 +327,13 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		// DNS Management
 		localDNSCache: dnsCache.New(
 			cfg.LocalDNSCacheMaxRecords,
-			time.Duration(cfg.LocalDNSCacheTTLSeconds)*time.Second,
-			time.Duration(cfg.LocalDNSPendingTimeoutSec)*time.Second,
+			time.Duration(cfg.LocalDNSCacheTTLSeconds * float64(time.Second)),
+			time.Duration(cfg.LocalDNSPendingTimeoutSec * float64(time.Second)),
 		),
 		dnsResponses:           fragmentStore.New[dnsFragmentKey](cfg.EffectiveDNSResponseFragmentStoreCap()),
 		localDNSCachePersist:   cfg.LocalDNSCachePersist,
 		localDNSCachePath:      cfg.LocalDNSCachePath(),
-		localDNSCacheFlushTick: time.Duration(cfg.LocalDNSCacheFlushSec) * time.Second,
+		localDNSCacheFlushTick: time.Duration(cfg.LocalDNSCacheFlushSec * float64(time.Second)),
 		orphanQueue:            mlq.New[VpnProto.Packet](cfg.EffectiveOrphanQueueInitialCapacity()),
 		sessionResetSignal:     make(chan struct{}, 1),
 		socksRateLimit:         newSocksRateLimiter(),

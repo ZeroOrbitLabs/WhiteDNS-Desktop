@@ -109,6 +109,17 @@ func (a *App) SelectScannerInputFile() (model.ScannerState, error) {
 	}
 
 	a.scannerMu.Lock()
+	if a.scannerState.Status == model.ScannerRunning {
+		// A scan started while the picker/normalization was in flight;
+		// replacing (and deleting) its input now would corrupt that run.
+		state := cloneScannerState(a.scannerState)
+		currentInput := a.scannerInputPath
+		a.scannerMu.Unlock()
+		if summary.Path != currentInput {
+			_ = os.Remove(summary.Path)
+		}
+		return state, fmt.Errorf("cancel the active DNS scan before choosing a new file")
+	}
 	oldInput := a.scannerInputPath
 	a.scannerInputPath = summary.Path
 	a.scannerInputStarted = false
@@ -148,6 +159,13 @@ func (a *App) SelectScannerInputFile() (model.ScannerState, error) {
 	}
 	a.emitScannerState(state)
 	return state, nil
+}
+
+// scannerInputStillCurrentLocked reports whether the input captured before
+// start-up preparation is still the selected one. Selection may replace and
+// delete the old normalized file while a start is being prepared.
+func (a *App) scannerInputStillCurrentLocked(inputPath string) bool {
+	return strings.TrimSpace(a.scannerInputPath) == strings.TrimSpace(inputPath)
 }
 
 func (a *App) StartScannerScan(request model.ScannerStartRequest) (model.ScannerState, error) {
@@ -225,6 +243,12 @@ func (a *App) StartScannerScan(request model.ScannerStartRequest) (model.Scanner
 		a.scannerMu.Unlock()
 		return state, fmt.Errorf("DNS scanner is already running")
 	}
+	if !a.scannerInputStillCurrentLocked(inputPath) {
+		cancel()
+		state := cloneScannerState(a.scannerState)
+		a.scannerMu.Unlock()
+		return state, fmt.Errorf("scanner input changed while starting; start the scan again")
+	}
 	a.scannerRunID++
 	runID := a.scannerRunID
 	a.scannerAutoApplyStarted = false
@@ -260,8 +284,16 @@ func (a *App) StartScannerScan(request model.ScannerStartRequest) (model.Scanner
 	return state, nil
 }
 
+var errScannerAlreadyRunning = errors.New("DNS scanner is already running")
+
 func (a *App) startConnectionUpgradeScanner(plan connectionUpgradeScanPlan) {
 	if err := a.startConnectionUpgradeScannerRun(plan); err != nil {
+		if errors.Is(err, errScannerAlreadyRunning) {
+			// Another scan owns the scanner; recording an upgrade
+			// failure would overwrite its state (even its fresh
+			// terminal state if it just finished).
+			return
+		}
 		a.failConnectionUpgradeScanner(plan, err)
 	}
 }
@@ -331,7 +363,7 @@ func (a *App) startConnectionUpgradeScannerRun(plan connectionUpgradeScanPlan) e
 	if a.scannerState.Status == model.ScannerRunning {
 		cancel()
 		a.scannerMu.Unlock()
-		return fmt.Errorf("DNS scanner is already running")
+		return errScannerAlreadyRunning
 	}
 	a.scannerRunID++
 	runID := a.scannerRunID
@@ -371,28 +403,28 @@ func (a *App) startConnectionUpgradeScannerRun(plan connectionUpgradeScanPlan) e
 
 func (a *App) failConnectionUpgradeScanner(plan connectionUpgradeScanPlan, err error) {
 	a.scannerMu.Lock()
-	if a.scannerState.Status != model.ScannerRunning {
-		a.scannerRunID++
-		a.scannerState = model.ScannerState{
-			Status:                      model.ScannerFailed,
-			Mode:                        dnsScannerModeUpgrade,
-			Phase:                       "failed",
-			Message:                     "Background resolver scan failed",
-			SelectedConnectionProfileID: plan.Connection.ID,
-			InputFileName:               plan.CandidateInputFileName,
-			ScanParallel:                normalizeDNSScannerParallel(plan.ScanParallel),
-			BootstrapResolverCount:      len(plan.BootstrapResolvers),
-			AutoRestart:                 plan.AutoRestart,
-			Total:                       plan.CandidateTotal,
-			Error:                       err.Error(),
-			FinishedAt:                  time.Now().UnixMilli(),
-		}
-	} else {
-		a.scannerState.Status = model.ScannerFailed
-		a.scannerState.Phase = "failed"
-		a.scannerState.Message = "Background resolver scan failed"
-		a.scannerState.Error = err.Error()
-		a.scannerState.FinishedAt = time.Now().UnixMilli()
+	if a.scannerState.Status == model.ScannerRunning {
+		// The upgrade scan never claimed the scanner (its start failed
+		// before the claim), so a running scan belongs to someone else —
+		// usually a manual scan. Marking it failed here would corrupt its
+		// state while its process keeps running.
+		a.scannerMu.Unlock()
+		return
+	}
+	a.scannerRunID++
+	a.scannerState = model.ScannerState{
+		Status:                      model.ScannerFailed,
+		Mode:                        dnsScannerModeUpgrade,
+		Phase:                       "failed",
+		Message:                     "Background resolver scan failed",
+		SelectedConnectionProfileID: plan.Connection.ID,
+		InputFileName:               plan.CandidateInputFileName,
+		ScanParallel:                normalizeDNSScannerParallel(plan.ScanParallel),
+		BootstrapResolverCount:      len(plan.BootstrapResolvers),
+		AutoRestart:                 plan.AutoRestart,
+		Total:                       plan.CandidateTotal,
+		Error:                       err.Error(),
+		FinishedAt:                  time.Now().UnixMilli(),
 	}
 	a.persistScannerSnapshotLocked()
 	state := cloneScannerState(a.scannerState)
@@ -533,10 +565,11 @@ func (a *App) SaveScannerResolverProfile(name string) (model.ResolverImportResul
 		a.applyResolverToSelectedConnectionLocked(profile.ID)
 	}
 	next, err := a.saveLocked()
+	returnedProfile := cloneResolverProfile(profile)
 	a.mu.Unlock()
 	return model.ResolverImportResult{
 		State:    next,
-		Profile:  profile,
+		Profile:  returnedProfile,
 		Imported: profile.ResolverCount,
 		Skipped:  len(validResolvers) - profile.ResolverCount + profile.ResolverInvalidCount,
 	}, err
@@ -547,6 +580,14 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 	if action != "save" && action != "runtime" {
 		return a.GetAppState(), fmt.Errorf("unknown scanner upgrade action")
 	}
+	// Hold the activity slot across the stop/restart so a backup restore
+	// or a fresh connection cannot interleave with the restart window
+	// (status passes through Disconnected between stop and start).
+	release, ok := a.tryAcquireActivity("scanner-upgrade")
+	if !ok {
+		return a.GetAppState(), fmt.Errorf("another connection activity is already starting")
+	}
+	defer release()
 
 	a.scannerMu.Lock()
 	if a.scannerState.Mode != dnsScannerModeUpgrade || !a.scannerState.RestartAvailable {
@@ -569,8 +610,14 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 	if len(validResolvers) == 0 {
 		validResolvers = sample
 	}
+	if len(validResolvers) == 0 {
+		// Validate before consuming RestartAvailable so a failed apply
+		// leaves the completed scan available to retry/dismiss.
+		return a.GetAppState(), fmt.Errorf("no valid DNS resolvers to apply")
+	}
 	a.scannerMu.Lock()
-	if a.scannerRunID != runID || a.scannerState.SelectedConnectionProfileID != selID {
+	if a.scannerRunID != runID || a.scannerState.SelectedConnectionProfileID != selID ||
+		a.scannerState.Mode != dnsScannerModeUpgrade || !a.scannerState.RestartAvailable {
 		a.scannerMu.Unlock()
 		return a.GetAppState(), fmt.Errorf("scanner state changed during apply")
 	}
@@ -583,16 +630,15 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 	state := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	a.emitScannerStateForce(state)
-	if len(validResolvers) == 0 {
-		return a.GetAppState(), fmt.Errorf("no valid DNS resolvers to apply")
-	}
 
 	if action == "save" {
 		profile, err := a.store.CreateManagedResolverProfile("Scanned DNS Resolvers", dnsScannerResolverIDPrefix, strings.NewReader(strings.Join(validResolvers, "\n")))
 		if err != nil {
+			a.markScannerUpgradeRestartFailed(runID, err)
 			return a.GetAppState(), err
 		}
 		a.mu.Lock()
+		previous := model.CloneAppState(a.state)
 		a.state = profiles.NormalizeStatePreservingRuntime(a.state)
 		a.state.ResolverProfiles = append(a.state.ResolverProfiles, profile)
 		a.state.SelectedConnectionProfileID = selectedConnectionIDOrCurrent(a.state, connectionID)
@@ -604,39 +650,51 @@ func (a *App) ApplyScannerConnectionUpgrade(action string) (model.AppState, erro
 			}
 		}
 		_, err = a.saveLocked()
+		if err != nil {
+			a.state = previous
+		}
 		a.mu.Unlock()
 		if err != nil {
+			_ = a.store.RemoveManagedResolverFile(profile.ResolverFile)
+			a.markScannerUpgradeRestartFailed(runID, err)
 			return a.GetAppState(), err
 		}
 	} else {
 		a.mu.Lock()
+		previous := model.CloneAppState(a.state)
 		a.state = profiles.NormalizeStatePreservingRuntime(a.state)
 		a.state.SelectedConnectionProfileID = selectedConnectionIDOrCurrent(a.state, connectionID)
 		_, err := a.saveLocked()
+		if err != nil {
+			a.state = previous
+		}
 		a.mu.Unlock()
 		if err != nil {
+			a.markScannerUpgradeRestartFailed(runID, err)
 			return a.GetAppState(), err
 		}
 	}
 
 	if a.manager != nil {
 		if err := a.manager.Stop(); err != nil {
-			a.markScannerUpgradeRestartFailed(err)
+			a.markScannerUpgradeRestartFailed(runID, err)
 			return a.GetAppState(), err
 		}
 		a.handleRuntimeState(model.RuntimeDisconnected, "Disconnected")
 	}
 	next, err := a.startConnectionWithSettingsOptions(context.Background(), nil, "", "", validResolvers)
 	if err != nil {
-		a.markScannerUpgradeRestartFailed(err)
+		a.markScannerUpgradeRestartFailed(runID, err)
 		return next, err
 	}
 
 	a.scannerMu.Lock()
-	a.scannerState.RestartAvailable = false
-	a.scannerState.Message = scannerUpgradeAppliedMessage(action, len(validResolvers))
-	a.scannerState.Error = ""
-	a.persistScannerSnapshotLocked()
+	if a.scannerRunID == runID {
+		a.scannerState.RestartAvailable = false
+		a.scannerState.Message = scannerUpgradeAppliedMessage(action, len(validResolvers))
+		a.scannerState.Error = ""
+		a.persistScannerSnapshotLocked()
+	}
 	scannerState := cloneScannerState(a.scannerState)
 	a.scannerMu.Unlock()
 	a.emitScannerState(scannerState)
@@ -678,8 +736,13 @@ func scannerUpgradeAppliedMessage(action string, count int) string {
 	return fmt.Sprintf("Restarted the VPN once with %d scanned resolver%s.", count, pluralSuffix(count))
 }
 
-func (a *App) markScannerUpgradeRestartFailed(err error) {
+func (a *App) markScannerUpgradeRestartFailed(runID int64, err error) {
 	a.scannerMu.Lock()
+	if a.scannerRunID != runID {
+		// A newer scan owns the state now; do not stamp this failure on it.
+		a.scannerMu.Unlock()
+		return
+	}
 	a.scannerAutoApplyStarted = false
 	a.scannerState.RestartAvailable = true
 	a.scannerState.AutoRestart = false

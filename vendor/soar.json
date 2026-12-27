@@ -7,7 +7,8 @@
   "directory": "Soar",
   "notes": "Embedded engine is Lantern Soar v0.2.6 (latest upstream tag) with WhiteDNS transport fixes. See Soar/third_party/soar/WHITEDNS_CHANGES.md and LICENSE.",
   "commit": "2a113bf20907a305c6bfb4b0f49141a88a10b5ce",
-  "local_tree_sha256": "8db063c9bb8c1a372de7d735741f8b2f1e2ef67ef88865cfca31e5b6eb354187",
-  "local_tree_recorded": "2026-12-26 security hardening (audit-20261226); hash over sorted path+content of tracked and new files in the directory",
-  "local_patch_summary": "3 files changed, 41 insertions(+), 9 deletions(-)"
+  "local_tree_sha256": "1362e95788805488ec583dd950328a5575e15f1a6647f06c804d99eb8591f29d",
+  "local_tree_recorded": "2026-12-27 verify-vendor-pins.py --update-tree-hashes",
+  "local_patch_summary": "3 files changed, 41 insertions(+), 9 deletions(-)",
+  "local_tree_hash_algorithm": "sha256(sorted repo-relative path + NUL + sha256(content, CRLF normalized to LF for text files without NUL bytes) hex + LF) over tracked and untracked non-ignored files"
 }

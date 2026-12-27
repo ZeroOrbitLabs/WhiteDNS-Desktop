@@ -1,7 +1,11 @@
 SHELL := /bin/sh
 
-DEFAULT_VERSION := 1.4.24
+# Single source of truth for the version: desktop/frontend/package.json
+# (desktop/Makefile and app-version.py read the same file). Bump it together
+# with package-lock.json; check-version-consistency.py enforces agreement.
+DEFAULT_VERSION := $(shell sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' desktop/frontend/package.json)
 VERSION_FROM_ARGS := $(shell set -- $(MAKECMDGOALS); while [ "$$1" != "" ]; do if [ "$$1" = "--version" ]; then shift; if [ "$$1" != "" ]; then printf '%s' "$$1"; fi; exit; fi; shift; done)
+$(if $(DEFAULT_VERSION),,$(error cannot read version from desktop/frontend/package.json))
 VERSION ?= $(if $(VERSION_FROM_ARGS),$(VERSION_FROM_ARGS),$(DEFAULT_VERSION))
 APP_VERSION := $(strip $(VERSION))
 DESKTOP_MAKE := $(MAKE) -C desktop VERSION="$(APP_VERSION)"

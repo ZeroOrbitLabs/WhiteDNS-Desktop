@@ -341,6 +341,14 @@ func (g *linuxSystemProxyGuard) applyGNOME(ctx context.Context) error {
 			[]string{"set", "org.gnome.system.proxy.socks", "host", host},
 			[]string{"set", "org.gnome.system.proxy.socks", "port", port},
 		)
+	} else {
+		// HTTP-only inbound: clear any pre-existing SOCKS slot so it
+		// cannot keep carrying traffic outside the tunnel (snapshot
+		// restores it on disconnect).
+		commands = append(commands,
+			[]string{"set", "org.gnome.system.proxy.socks", "host", strconv.Quote("")},
+			[]string{"set", "org.gnome.system.proxy.socks", "port", "0"},
+		)
 	}
 	commands = append(commands, []string{"set", "org.gnome.system.proxy", "mode", strconv.Quote("manual")})
 	for _, args := range commands {
@@ -358,10 +366,13 @@ func (g *linuxSystemProxyGuard) applyKDE(ctx context.Context) error {
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"},
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", httpProxy},
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", httpProxy},
+		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ftpProxy", httpProxy},
 		{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "NoProxyFor", "localhost,127.0.0.1,::1"},
 	}
 	if g.protocol != "http" {
 		commands = append(commands, []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "socksProxy", "socks://" + net.JoinHostPort(g.expectedHost, strconv.Itoa(g.expectedPort))})
+	} else {
+		commands = append(commands, []string{"--file", "kioslaverc", "--group", "Proxy Settings", "--key", "socksProxy", ""})
 	}
 	for _, args := range commands {
 		if _, err := g.runner(ctx, writeCommand, args...); err != nil {
@@ -379,21 +390,27 @@ func (g *linuxSystemProxyGuard) verifyGNOME(ctx context.Context) error {
 	if !strings.EqualFold(unquoteSystemProxyValue(mode), "manual") {
 		return fmt.Errorf("GNOME proxy mode is %s, expected manual", strings.TrimSpace(mode))
 	}
-	checks := []struct {
-		schema string
-	}{
-		{schema: "org.gnome.system.proxy.http"},
-		{schema: "org.gnome.system.proxy.https"},
-		{schema: "org.gnome.system.proxy.socks"},
+	// Every slot Apply wrote must point at the tunnel; accepting any one
+	// match would let a stale SOCKS (or HTTP) proxy leak traffic outside.
+	schemas := []string{"org.gnome.system.proxy.http", "org.gnome.system.proxy.https"}
+	if g.protocol != "http" {
+		schemas = append(schemas, "org.gnome.system.proxy.socks")
 	}
-	for _, check := range checks {
-		host, hostErr := g.runner(ctx, "gsettings", "get", check.schema, "host")
-		port, portErr := g.runner(ctx, "gsettings", "get", check.schema, "port")
-		if hostErr == nil && portErr == nil && systemProxyEndpointMatches(host, port, g.expectedHost, g.expectedPort) {
-			return nil
+	for _, schema := range schemas {
+		host, hostErr := g.runner(ctx, "gsettings", "get", schema, "host")
+		port, portErr := g.runner(ctx, "gsettings", "get", schema, "port")
+		if hostErr != nil || portErr != nil || !systemProxyEndpointMatches(host, port, g.expectedHost, g.expectedPort) {
+			return fmt.Errorf("GNOME proxy %s is not pointing at %s:%d", schema, g.expectedHost, g.expectedPort)
 		}
 	}
-	return fmt.Errorf("GNOME proxy is not pointing at %s:%d", g.expectedHost, g.expectedPort)
+	if g.protocol == "http" {
+		host, hostErr := g.runner(ctx, "gsettings", "get", "org.gnome.system.proxy.socks", "host")
+		port, portErr := g.runner(ctx, "gsettings", "get", "org.gnome.system.proxy.socks", "port")
+		if hostErr != nil || portErr != nil || (unquoteSystemProxyValue(host) != "" && strings.TrimSpace(port) != "0") {
+			return fmt.Errorf("GNOME SOCKS proxy is still set outside the tunnel")
+		}
+	}
+	return nil
 }
 
 func (g *linuxSystemProxyGuard) verifyKDE(ctx context.Context) error {
@@ -405,13 +422,23 @@ func (g *linuxSystemProxyGuard) verifyKDE(ctx context.Context) error {
 	if strings.TrimSpace(proxyType) != "1" {
 		return fmt.Errorf("KDE proxy type is %s, expected 1", strings.TrimSpace(proxyType))
 	}
-	for _, key := range []string{"httpProxy", "httpsProxy", "socksProxy"} {
+	keys := []string{"httpProxy", "httpsProxy", "ftpProxy"}
+	if g.protocol != "http" {
+		keys = append(keys, "socksProxy")
+	}
+	for _, key := range keys {
 		value, err := g.runner(ctx, readCommand, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", key)
-		if err == nil && kdeProxyValueMatches(value, g.expectedHost, g.expectedPort) {
-			return nil
+		if err != nil || !kdeProxyValueMatches(value, g.expectedHost, g.expectedPort) {
+			return fmt.Errorf("KDE proxy %s is not pointing at %s:%d", key, g.expectedHost, g.expectedPort)
 		}
 	}
-	return fmt.Errorf("KDE proxy is not pointing at %s:%d", g.expectedHost, g.expectedPort)
+	if g.protocol == "http" {
+		value, err := g.runner(ctx, readCommand, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", "socksProxy")
+		if err != nil || strings.TrimSpace(value) != "" {
+			return fmt.Errorf("KDE SOCKS proxy is still set outside the tunnel")
+		}
+	}
+	return nil
 }
 
 func restoreLinuxSystemProxySnapshot(ctx context.Context, snapshot systemProxySnapshot, runner SystemProxyCommandRunner) error {
@@ -478,7 +505,16 @@ func newMacOSSystemProxyGuardWithAuth(ctx context.Context, runner SystemProxyCom
 			"socks":  {"-getsocksfirewallproxy", service},
 			"bypass": {"-getproxybypassdomains", service},
 		} {
-			output, _ := runner(ctx, "networksetup", args...)
+			output, err := runner(ctx, "networksetup", args...)
+			if err == nil && key != "bypass" && !strings.Contains(output, "Enabled:") {
+				err = fmt.Errorf("unexpected networksetup output")
+			}
+			if err != nil {
+				// A failed capture is not "no proxy": restoring an empty
+				// snapshot would switch the user's proxy off. Fail closed
+				// before Apply touches anything.
+				return nil, fmt.Errorf("could not read current macOS proxy settings for %s: %w", service, err)
+			}
 			values[service+"|"+key] = output
 		}
 	}
@@ -521,6 +557,8 @@ func (g *macOSSystemProxyGuard) Apply(ctx context.Context) error {
 				setArgs("-setsocksfirewallproxy", service),
 				[]string{"-setsocksfirewallproxystate", service, "on"},
 			)
+		} else {
+			commands = append(commands, []string{"-setsocksfirewallproxystate", service, "off"})
 		}
 		// Clear the user's bypass list for the session (snapshot restores
 		// it): bypassed hosts would otherwise go direct while Connected.
@@ -535,15 +573,33 @@ func (g *macOSSystemProxyGuard) Apply(ctx context.Context) error {
 }
 
 func (g *macOSSystemProxyGuard) Verify(ctx context.Context) error {
+	// Every service and slot Apply wrote must point at the tunnel; one
+	// match anywhere would hide a stale SOCKS proxy on another service.
+	if len(g.services) == 0 {
+		return fmt.Errorf("no macOS network services to verify")
+	}
+	commands := []string{"-getwebproxy", "-getsecurewebproxy"}
+	if g.protocol != "http" {
+		commands = append(commands, "-getsocksfirewallproxy")
+	}
 	for _, service := range g.services {
-		for _, args := range [][]string{{"-getwebproxy", service}, {"-getsecurewebproxy", service}, {"-getsocksfirewallproxy", service}} {
-			output, err := g.runner(ctx, "networksetup", args...)
-			if err == nil && macOSProxyOutputMatches(output, g.expectedHost, g.expectedPort) {
-				return nil
+		for _, command := range commands {
+			output, err := g.runner(ctx, "networksetup", command, service)
+			if err != nil || !macOSProxyOutputMatches(output, g.expectedHost, g.expectedPort) {
+				return fmt.Errorf("macOS proxy %s for %s is not pointing at %s:%d", command, service, g.expectedHost, g.expectedPort)
+			}
+		}
+		if g.protocol == "http" {
+			output, err := g.runner(ctx, "networksetup", "-getsocksfirewallproxy", service)
+			if err != nil {
+				return err
+			}
+			if enabled, _, _ := parseMacOSProxyOutput(output); enabled {
+				return fmt.Errorf("macOS SOCKS proxy for %s is still enabled outside the tunnel", service)
 			}
 		}
 	}
-	return fmt.Errorf("macOS proxy is not pointing at %s:%d", g.expectedHost, g.expectedPort)
+	return nil
 }
 
 func (g *macOSSystemProxyGuard) Restore(ctx context.Context) error {
@@ -598,10 +654,21 @@ func restoreMacOSSystemProxySnapshot(ctx context.Context, snapshot systemProxySn
 
 func newWindowsSystemProxyGuard(ctx context.Context, runner SystemProxyCommandRunner, listenIP string, listenPort int, protocol string) (systemProxyGuard, error) {
 	runner = defaultSystemProxyRunner(runner)
+	// One whole-key query: a value absent from its output legitimately
+	// does not exist, while any query failure aborts the capture. This
+	// avoids matching reg.exe's localized "value not found" error text,
+	// and a failed capture must never snapshot as "no proxy" (Restore
+	// would then delete the user's real settings).
+	output, err := runner(ctx, "reg", "query", windowsInternetSettingsKey)
+	if err != nil {
+		return nil, fmt.Errorf("could not read current Windows proxy settings: %w", err)
+	}
+	if !strings.Contains(output, "Internet Settings") {
+		return nil, fmt.Errorf("could not read current Windows proxy settings: unexpected reg query output")
+	}
 	values := map[string]string{}
 	for _, name := range []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"} {
-		output, _ := runner(ctx, "reg", "query", windowsInternetSettingsKey, "/v", name)
-		values[name] = output
+		values[name] = windowsRegValueLine(output, name)
 	}
 	return &windowsSystemProxyGuard{
 		runner:       runner,
@@ -651,8 +718,36 @@ func (g *windowsSystemProxyGuard) Verify(ctx context.Context) error {
 	if !strings.Contains(strings.ToLower(enable), "0x1") {
 		return fmt.Errorf("Windows proxy is disabled")
 	}
-	if !strings.Contains(server, net.JoinHostPort(g.expectedHost, strconv.Itoa(g.expectedPort))) {
-		return fmt.Errorf("Windows proxy is not pointing at %s:%d", g.expectedHost, g.expectedPort)
+	value, _, ok := parseWindowsRegValue(server, "ProxyServer")
+	if !ok {
+		// Fall back to the raw output for runners that return the bare value.
+		value = strings.TrimSpace(server)
+	}
+	expected := net.JoinHostPort(g.expectedHost, strconv.Itoa(g.expectedPort))
+	slots := map[string]string{}
+	for _, part := range strings.Split(value, ";") {
+		if slot, endpoint, found := strings.Cut(strings.TrimSpace(part), "="); found {
+			slots[strings.ToLower(slot)] = strings.TrimSpace(endpoint)
+		}
+	}
+	if len(slots) == 0 {
+		if value != expected {
+			return fmt.Errorf("Windows proxy is not pointing at %s", expected)
+		}
+		return nil
+	}
+	for _, slot := range []string{"http", "https"} {
+		if slots[slot] != expected {
+			return fmt.Errorf("Windows proxy %s is not pointing at %s", slot, expected)
+		}
+	}
+	if g.protocol != "http" && slots["socks"] != expected {
+		return fmt.Errorf("Windows proxy socks is not pointing at %s", expected)
+	}
+	if g.protocol == "http" {
+		if socks, present := slots["socks"]; present && socks != "" {
+			return fmt.Errorf("Windows SOCKS proxy is still set outside the tunnel")
+		}
 	}
 	return nil
 }
@@ -758,8 +853,13 @@ func firstNonEmptyString(values ...string) string {
 
 func normalizeSystemProxyProtocol(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "http", "mixed":
+	case "http":
 		return "http"
+	case "mixed":
+		// A mixed inbound speaks HTTP and SOCKS on the same port. Both
+		// system-proxy slots must point at it; mapping mixed to http left
+		// any pre-existing SOCKS proxy active outside the tunnel.
+		return "mixed"
 	default:
 		return "socks"
 	}
@@ -825,6 +925,18 @@ func windowsProxyServerValue(host string, port int, protocol string) string {
 		parts = append(parts, "socks="+address)
 	}
 	return strings.Join(parts, ";")
+}
+
+// windowsRegValueLine extracts only the named value's line from a whole-key
+// reg query dump, so snapshots do not retain unrelated registry data.
+func windowsRegValueLine(output string, name string) string {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 && strings.EqualFold(fields[0], name) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
 }
 
 func parseWindowsRegValue(output string, name string) (string, string, bool) {

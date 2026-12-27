@@ -101,3 +101,15 @@ func TestParseSettingsProfileTOMLRejectsNonSettingsTOML(t *testing.T) {
 		t.Fatal("expected missing settings error")
 	}
 }
+
+func TestParseSettingsProfileTOMLRejectsNaNAndInf(t *testing.T) {
+	for _, raw := range []string{
+		"MTU_TEST_TIMEOUT_RESOLVERS = nan\n",
+		"MTU_TEST_TIMEOUT_RESOLVERS = inf\n",
+		"MTU_TEST_TIMEOUT_RESOLVERS = -inf\n",
+	} {
+		if _, err := ParseSettingsProfileTOML(raw, "Bad", model.ImportTypeMasterDNS); err == nil {
+			t.Fatalf("non-finite float accepted: %q", raw)
+		}
+	}
+}

@@ -35,10 +35,16 @@ func TestDownstreamDirectionAndOverhead(t *testing.T) {
 			if bytes.Equal(reflected, plain) {
 				t.Fatal("directions share key")
 			}
-			if IsAuthenticatedMethod(method) {
-				ciphertext[len(ciphertext)-1] ^= 1
-				if _, err := receiver.DecryptDownstream(ciphertext); err == nil {
-					t.Fatal("tamper authenticated")
+			for _, idx := range []int{0, len(ciphertext) - 1} {
+				tampered := append([]byte(nil), ciphertext...)
+				tampered[idx] ^= 1
+				if _, err := receiver.DecryptDownstream(tampered); err == nil {
+					t.Fatalf("tamper at byte %d authenticated", idx)
+				}
+			}
+			if method == 1 || method == 2 {
+				if _, err := receiver.DecryptDownstream(ciphertext[:8]); err == nil {
+					t.Fatal("short downstream frame authenticated")
 				}
 			}
 		})
@@ -65,4 +71,21 @@ func TestDownstreamCodecConcurrentFirstUse(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestDownstreamLegacyBindsContext(t *testing.T) {
+	for _, method := range []int{1, 2} {
+		sender, _ := NewCodec(method, "legacy context key")
+		receiver, _ := NewCodec(method, "legacy context key")
+		ct, err := sender.EncryptDownstream([]byte("frame"), []byte("question-a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := receiver.DecryptDownstream(ct, []byte("question-b")); err == nil {
+			t.Fatalf("method %d accepted a reply under a different context", method)
+		}
+		if _, err := receiver.DecryptDownstream(ct, []byte("question-a")); err != nil {
+			t.Fatalf("method %d rejected its own context: %v", method, err)
+		}
+	}
 }

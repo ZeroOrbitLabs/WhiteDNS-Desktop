@@ -24,6 +24,9 @@ func elevationTestApp(t *testing.T) *App {
 	}
 	a.store = profiles.NewStore(filepath.Join(a.configDir, "state.json"))
 	a.state.TunnelMode = "tun"
+	previous := tunResumeConfigDir
+	tunResumeConfigDir = func() (string, error) { return a.configDir, nil }
+	t.Cleanup(func() { tunResumeConfigDir = previous })
 	return a
 }
 
@@ -38,7 +41,7 @@ func TestTunConnectRequestsElevationAndPreservesResumeSelections(t *testing.T) {
 		needed: func() bool { return true },
 		launch: func(_ context.Context, file string) error {
 			requestPath = file
-			req, err := readTunResume(file, time.Now())
+			req, _, err := readTunResume(file, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,24 +104,37 @@ func TestTunResumeRejectsStaleMalformedAndUnexpectedLocations(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	previous := tunResumeConfigDir
+	tunResumeConfigDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { tunResumeConfigDir = previous })
 	file := filepath.Join(dir, "tun-resume-"+strings.Repeat("a", 32)+".json")
 	for _, created := range []time.Time{time.Now().Add(-3 * time.Minute), time.Now().Add(time.Minute)} {
 		raw, _ := json.Marshal(tunResumeRequest{ParentPID: os.Getpid(), CreatedAt: created})
 		if err := os.WriteFile(file, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readTunResume(file, time.Now()); err == nil {
+		if _, _, err := readTunResume(file, time.Now()); err == nil {
 			t.Fatal("stale/future request was accepted")
 		}
 	}
 	if err := os.WriteFile(file, []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTunResume(file, time.Now()); err == nil {
+	if _, _, err := readTunResume(file, time.Now()); err == nil {
 		t.Fatal("malformed request was accepted")
 	}
-	for _, path := range []string{"relative.json", filepath.Join(t.TempDir(), filepath.Base(file)), filepath.Join(dir, "tun-resume-short.json")} {
-		if _, err := readTunResume(path, time.Now()); err == nil {
+	foreignDir := filepath.Join(t.TempDir(), "WhiteDNS Desktop")
+	if err := os.MkdirAll(foreignDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreignFile := filepath.Join(foreignDir, filepath.Base(file))
+	if raw, err := json.Marshal(tunResumeRequest{ParentPID: os.Getpid(), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	} else if err := os.WriteFile(foreignFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"relative.json", filepath.Join(t.TempDir(), filepath.Base(file)), filepath.Join(dir, "tun-resume-short.json"), foreignFile} {
+		if _, _, err := readTunResume(path, time.Now()); err == nil {
 			t.Fatal("unexpected request location was accepted")
 		}
 	}
@@ -153,4 +169,31 @@ func TestTunResumeConnectsOnlyOnceAfterUIReady(t *testing.T) {
 	}
 	a.domReady(ctx)
 	a.tunResumeOnce.Do(func() { t.Fatal("auto-connect was not marked one-shot") })
+}
+
+func TestWriteTunReadyFileRefusesPreplantedPath(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(dir, "request.json.ready")
+	if err := os.Symlink(target, ready); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := writeTunReadyFile(ready); err == nil {
+		t.Fatal("pre-planted ready symlink must be refused")
+	}
+	if raw, _ := os.ReadFile(target); string(raw) != "original" {
+		t.Fatal("ready write followed the symlink and truncated its target")
+	}
+	dangling := filepath.Join(dir, "dangling.ready")
+	if err := os.Symlink(filepath.Join(dir, "created-by-elevated.txt"), dangling); err == nil {
+		if err := writeTunReadyFile(dangling); err == nil {
+			t.Fatal("dangling ready symlink must be refused")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "created-by-elevated.txt")); !os.IsNotExist(err) {
+			t.Fatal("dangling symlink target was created")
+		}
+	}
 }

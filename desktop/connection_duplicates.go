@@ -128,7 +128,7 @@ func (a *App) RemoveDuplicateConnectionProfiles() (model.ConnectionDeduplication
 	saved, err := a.saveLocked()
 	if err != nil {
 		a.state = previous
-		return model.ConnectionDeduplicationResult{State: previous}, err
+		return model.ConnectionDeduplicationResult{State: model.CloneAppState(a.state)}, err
 	}
 	return model.ConnectionDeduplicationResult{State: saved, Removed: removed}, nil
 }

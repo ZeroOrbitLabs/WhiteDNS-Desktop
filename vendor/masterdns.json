@@ -5,7 +5,8 @@
   "update": "Aligned embedded MasterDnsVPN source with production server commit 7198b45b86c7 (2026-11-18) via option 1: upstream tree taken as base, prior WhiteDNS local logic extracted into whitedns_*.go files with minimal hooks in upstream files. Upstream FastStart/discovery/pool-lifecycle is opt-in only via WHITEDNS_MASTER_FAST_START (default off); with it off the preserved local early-start MTU flow runs exactly as before. Local defaults preserved (strategy 3, packet duplication 1, setup duplication 3, AUTO_SAVE_RANKED_RESOLVERS off).",
   "base_commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502",
   "server_commit": "7198b45b86c7def2e226e41bcca3eca8ca2ea502",
-  "local_tree_sha256": "007ca5a800ddf8553bc642e5305ac052b45d0886723dcd02a6823e8802f760cc",
-  "local_tree_recorded": "2026-12-26 security hardening (audit-20261226); hash over sorted path+content of tracked and new files in the directory",
-  "local_patch_summary": "31 files changed, 759 insertions(+), 173 deletions(-)"
+  "local_tree_sha256": "d7ac943353827802a52ca4de9bcd40f0b4f2e53587a4366f06c45cd72224ad2c",
+  "local_tree_recorded": "2026-12-27 verify-vendor-pins.py --update-tree-hashes",
+  "local_patch_summary": "31 files changed, 759 insertions(+), 173 deletions(-)",
+  "local_tree_hash_algorithm": "sha256(sorted repo-relative path + NUL + sha256(content, CRLF normalized to LF for text files without NUL bytes) hex + LF) over tracked and untracked non-ignored files"
 }

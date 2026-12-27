@@ -63,3 +63,21 @@ func TestClassifyErrDetectsSocketPressure(t *testing.T) {
 		t.Fatalf("expected socket_pressure, got %q", got)
 	}
 }
+
+func TestTestDNSRejectsOverlongQuestionWithoutPanic(t *testing.T) {
+	long := make([]byte, 0, 320)
+	for len(long) < 300 {
+		long = append(long, 'a')
+	}
+	res := testDNS(context.Background(), ScanRequest{Host: "127.0.0.1", Port: 53, DNSQuestion: string(long) + ".com."}, 0)
+	label := make([]byte, 0, 64)
+	for len(label) < 64 {
+		label = append(label, 'b')
+	}
+	if res2 := testDNS(context.Background(), ScanRequest{Host: "127.0.0.1", Port: 53, DNSQuestion: string(label) + ".com."}, 0); res2.ErrorCategory == "" {
+		t.Fatalf("expected classified failure for overlong DNS label, got %+v", res2)
+	}
+	if res.UDPResponsive || res.TCPResponsive || res.ErrorCategory == "" {
+		t.Fatalf("expected classified failure for overlong DNS question, got %+v", res)
+	}
+}

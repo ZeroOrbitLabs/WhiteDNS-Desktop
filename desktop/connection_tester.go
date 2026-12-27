@@ -221,11 +221,17 @@ func buildConnectionTestLaunchConfig(state model.AppState, settings model.Settin
 	if len(resolvers) > 0 {
 		state = stateWithParallelResolvers(state, resolvers)
 	}
+	// A profile test must never capture device routes or overwrite the
+	// system proxy: force proxy mode like parallel candidates do, whatever
+	// tunnel mode the user has selected for real connections.
+	state.TunnelMode = "proxy"
 	cfg, err := storm.BuildLaunchConfigWithSettings(state, tempSettings)
 	if err != nil {
 		return storm.LaunchConfig{}, err
 	}
 	cfg.SkipInitialMTUScan = skipInitialMTU
+	cfg.SetSystemProxy = false
+	cfg.TunEnabled = false
 	return cfg, nil
 }
 

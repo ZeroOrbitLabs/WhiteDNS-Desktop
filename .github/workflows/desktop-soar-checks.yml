@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify vendor pins
+        run: python3 desktop/scripts/verify-vendor-pins.py
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.9'
@@ -88,7 +90,7 @@ jobs:
         run: |
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
           if (-not ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            Write-Output 'Native elevated handoff requires an already elevated runner; unit coverage completed above.'
+            Write-Output '::warning title=Native elevation test skipped::Native elevated handoff requires an already elevated runner; only unit coverage ran above. This check did NOT execute.'
             exit 0
           }
           $env:WHITEDNS_NATIVE_ELEVATION_TEST_DIR = Join-Path $env:RUNNER_TEMP 'native-handoff/WhiteDNS Desktop'

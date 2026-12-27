@@ -86,7 +86,7 @@ func (a *App) activeSOCKS5Proxy() (string, *proxy.Auth, error) {
 
 func (a *App) activeProxyConfig() (runtimeProxyConfig, error) {
 	a.mu.Lock()
-	runtime := a.state.Runtime
+	runtime := model.CloneRuntimeStatus(a.state.Runtime)
 	settings := selectedSettingsProfile(a.state)
 	// The launch config builds the local inbound from effective runtime
 	// settings: for CottenDNS the SOCKS auth fields come from the CottenDNS
@@ -194,6 +194,8 @@ func (a *App) activeEngineIsSoar() bool {
 	return false
 }
 func displayProbeTimeouts(soar bool) (time.Duration, time.Duration) {
-	if soar { return 30 * time.Second, 15 * time.Second }
+	if soar {
+		return 30 * time.Second, 15 * time.Second
+	}
 	return 8 * time.Second, 5 * time.Second
 }

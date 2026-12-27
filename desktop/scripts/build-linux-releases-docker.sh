@@ -11,6 +11,7 @@ release_ldflags="${RELEASE_LDFLAGS:--s -w}"
 helper_ldflags="${HELPER_GO_LDFLAGS:-$release_ldflags}"
 upx="${UPX:-0}"
 upx_flags="${UPX_FLAGS:---best --lzma}"
+xray_core_version="${XRAY_CORE_VERSION:-v26.3.27}"
 
 cd "$(dirname "$0")/../.."
 repo_dir="$(pwd)"
@@ -34,8 +35,8 @@ for platform in $(printf '%s' "$platforms" | tr ',' ' '); do
     target_arch="amd64"
   fi
   if [ "$target_goos" != "linux" ]; then
-    printf 'Skipping non-Linux platform in Linux Docker builder: %s\n' "$platform" >&2
-    continue
+    printf 'Non-Linux platform requested from the Linux Docker builder: %s\n' "$platform" >&2
+    exit 1
   fi
 
   case "$target_arch" in
@@ -69,6 +70,7 @@ for platform in $(printf '%s' "$platforms" | tr ',' ' '); do
     -e HELPER_GO_LDFLAGS="$helper_ldflags" \
     -e UPX="$upx" \
     -e UPX_FLAGS="$upx_flags" \
+    -e XRAY_CORE_VERSION="$xray_core_version" \
     -e HOST_UID="$host_uid" \
     -e HOST_GID="$host_gid" \
     -w /workspace/desktop \
@@ -87,11 +89,21 @@ for platform in $(printf '%s' "$platforms" | tr ',' ' '); do
         libgtk-3-dev \
         libwebkit2gtk-4.1-dev \
         pkg-config \
+        python3 \
         rpm \
         unzip \
         zip
       install -d -m 0755 /etc/apt/keyrings
       curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /tmp/nodesource.gpg.key
+      # Pin the NodeSource signing key fingerprint (NSolid
+      # <nsolid-gpg@nodesource.com>); a substituted key fails the build.
+      # No single quotes in this block: it runs inside a single-quoted sh -c script.
+      nodesource_pub_count="$(gpg --batch --show-keys --with-colons /tmp/nodesource.gpg.key | grep -c ^pub:)"
+      nodesource_fpr="$(gpg --batch --show-keys --with-colons /tmp/nodesource.gpg.key | grep ^fpr: | head -n 1 | cut -d: -f10)"
+      if [ "$nodesource_pub_count" != "1" ] || [ "$nodesource_fpr" != "6F71F525282841EEDAF851B42F59B5F99B1BE0B4" ]; then
+        printf "NodeSource key check failed: %s primary keys, fingerprint %s\n" "$nodesource_pub_count" "$nodesource_fpr" >&2
+        exit 1
+      fi
       gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.gpg.key
       printf "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_%s.x nodistro main\n" "$LINUX_NODE_MAJOR" > /etc/apt/sources.list.d/nodesource.list
       apt-get update

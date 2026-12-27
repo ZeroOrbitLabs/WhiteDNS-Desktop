@@ -14,6 +14,14 @@ import (
 	"whitedns-desktop/internal/profiles"
 )
 
+func init() {
+	// The native handoff test runs in its own data folder; point the
+	// resume trust root at it in both parent and elevated child.
+	if dir := os.Getenv("WHITEDNS_NATIVE_ELEVATION_TEST_DIR"); dir != "" {
+		tunResumeConfigDir = func() (string, error) { return dir, nil }
+	}
+}
+
 // Opt-in native UAC test. The child uses the same executable and production
 // handoff, waits for this parent to exit, loads its saved configuration, and
 // verifies auto-resume without creating network routes or starting a tunnel.

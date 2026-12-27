@@ -98,14 +98,14 @@ func TestMacOSGuardApplyIncludesCredentials(t *testing.T) {
 	for _, cmd := range commands {
 		joined := strings.Join(cmd, " ")
 		if strings.Contains(joined, "-setwebproxy Wi-Fi 127.0.0.1 10886 on user pass") ||
-			strings.Contains(joined, "-setsecurewebproxy Wi-Fi 127.0.0.1 10886 on user pass") {
+			strings.Contains(joined, "-setsecurewebproxy Wi-Fi 127.0.0.1 10886 on user pass") ||
+			strings.Contains(joined, "-setsocksfirewallproxy Wi-Fi 127.0.0.1 10886 on user pass") {
 			found++
 		}
-		if strings.Contains(joined, "socksfirewall") {
-			t.Fatalf("mixed/http guard must not set SOCKS system proxy: %s", joined)
-		}
 	}
-	if found != 2 {
-		t.Fatalf("expected credentials on web+secure proxy, commands=%v", commands)
+	// Mixed must claim the SOCKS slot too, or a pre-existing SOCKS proxy
+	// would keep carrying traffic outside the tunnel.
+	if found != 3 {
+		t.Fatalf("expected credentials on web+secure+socks proxy, commands=%v", commands)
 	}
 }

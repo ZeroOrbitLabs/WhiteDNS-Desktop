@@ -3,6 +3,7 @@ package cottendns
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -422,5 +423,18 @@ func TestCottenMaxFECAndResolverOptionBounds(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseTOMLValueRejectsNonFiniteNumbers(t *testing.T) {
+	for _, raw := range []string{"nan", "inf", "-inf", "1e999"} {
+		if _, err := parseTOMLValue(raw); err == nil {
+			t.Fatalf("non-finite TOML number accepted: %q", raw)
+		}
+	}
+	for _, raw := range []any{math.NaN(), math.Inf(1), "nan", "inf"} {
+		if _, ok := coerceValue(raw, "number"); ok {
+			t.Fatalf("non-finite coerceValue accepted: %v", raw)
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -75,13 +76,17 @@ type Codec struct {
 // require encrypted replies during probing, setup, and established traffic.
 const DownstreamEncryptedFlag uint8 = 0x80
 
+const downstreamHMACTagSize = 16
+
 func (c *Codec) CiphertextOverhead() int {
 	if c == nil {
 		return 0
 	}
 	switch c.method {
+	case 1:
+		return downstreamHMACTagSize
 	case 2:
-		return chachaNonceSize
+		return chachaNonceSize + downstreamHMACTagSize
 	case 3, 4, 5:
 		return aesNonceSize + 16
 	default:
@@ -109,12 +114,30 @@ func (c *Codec) EncryptDownstream(data []byte, context ...[]byte) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if codec.aead == nil {
-		return codec.Encrypt(data)
-	}
 	var aad []byte
 	if len(context) > 0 {
 		aad = context[0]
+	}
+	if codec.aead == nil {
+		// Legacy methods 1/2 (XOR / raw ChaCha20) have no authentication of
+		// their own, so append a truncated HMAC-SHA256 over context+ciphertext
+		// (same construction as MasterDnsVPN/StormDNS). This changes the
+		// downstream wire format for methods 1/2 only: an old peer configured
+		// for a legacy method cannot read new replies and vice versa. There is
+		// no compatible way to authenticate the old format, and the default
+		// AEAD methods (3/4/5) are unchanged. Note method 1 remains weak
+		// against a known-plaintext attacker, who can recover the repeating
+		// XOR key (and with it the MAC key); methods 3/4/5 are recommended.
+		ciphertext, err := codec.Encrypt(data)
+		if err != nil {
+			return nil, err
+		}
+		h := hmac.New(sha256.New, codec.key)
+		h.Write([]byte("CottenDNS downstream hmac v1\x00"))
+		h.Write(aad)
+		h.Write([]byte{0})
+		h.Write(ciphertext)
+		return append(ciphertext, h.Sum(nil)[:downstreamHMACTagSize]...), nil
 	}
 	out := make([]byte, aesNonceSize, aesNonceSize+len(data)+codec.aead.Overhead())
 	if _, err := rand.Read(out); err != nil {
@@ -128,15 +151,27 @@ func (c *Codec) DecryptDownstream(data []byte, context ...[]byte) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if codec.aead == nil {
-		return codec.Decrypt(data)
-	}
-	if len(data) < aesNonceSize+codec.aead.Overhead() {
-		return nil, ErrInvalidCiphertext
-	}
 	var aad []byte
 	if len(context) > 0 {
 		aad = context[0]
+	}
+	if codec.aead == nil {
+		if len(data) < downstreamHMACTagSize {
+			return nil, ErrInvalidCiphertext
+		}
+		ciphertext, tag := data[:len(data)-downstreamHMACTagSize], data[len(data)-downstreamHMACTagSize:]
+		h := hmac.New(sha256.New, codec.key)
+		h.Write([]byte("CottenDNS downstream hmac v1\x00"))
+		h.Write(aad)
+		h.Write([]byte{0})
+		h.Write(ciphertext)
+		if subtle.ConstantTimeCompare(tag, h.Sum(nil)[:downstreamHMACTagSize]) != 1 {
+			return nil, ErrInvalidCiphertext
+		}
+		return codec.Decrypt(ciphertext)
+	}
+	if len(data) < aesNonceSize+codec.aead.Overhead() {
+		return nil, ErrInvalidCiphertext
 	}
 	plain, err := codec.aead.Open(nil, data[:aesNonceSize], data[aesNonceSize:], aad)
 	if err != nil {

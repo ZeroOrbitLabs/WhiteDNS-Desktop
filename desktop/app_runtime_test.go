@@ -351,3 +351,23 @@ func TestStartConnectionEmitsFirewallNotificationOnStateChange(t *testing.T) {
 		t.Fatalf("expected firewall event after state changed back to enabled, got %#v", firewallEvents)
 	}
 }
+
+func TestReturnedAppStateIsDeepCopy(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	app.state.Runtime.MasterDNSLogs = []string{"live"}
+	app.state.Runtime.ResolverState.ResolverDetails = []model.ResolverRuntimeDetail{{Resolver: "live"}}
+	returned, err := app.SetResolverMTUScanPaused(true)
+	if err == nil {
+		t.Fatal("expected paused change to be rejected while disconnected")
+	}
+	returned.ConnectionProfiles[0].Name = "mutated"
+	returned.SettingsProfiles[0].Name = "mutated"
+	returned.Runtime.MasterDNSLogs[0] = "mutated"
+	returned.Runtime.ResolverState.ResolverDetails[0].Resolver = "mutated"
+	if app.state.ConnectionProfiles[0].Name == "mutated" || app.state.SettingsProfiles[0].Name == "mutated" {
+		t.Fatal("returned AppState shares profile slices with live state")
+	}
+	if app.state.Runtime.MasterDNSLogs[0] != "live" || app.state.Runtime.ResolverState.ResolverDetails[0].Resolver != "live" {
+		t.Fatal("returned AppState shares runtime slices with live state")
+	}
+}
