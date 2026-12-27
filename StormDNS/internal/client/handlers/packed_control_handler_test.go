@@ -105,3 +105,33 @@ func TestPackedControlBlocksSkipsDispatchWhenPreprocessConsumesInnerPacket(t *te
 		t.Fatalf("expected packed inner packet dispatch to be skipped after preprocess consumed it, got %d", ctx.handledConnects)
 	}
 }
+
+func TestPackedControlBlocksCapsDispatchCount(t *testing.T) {
+	ctx := &packedTestClientContext{}
+	var payload []byte
+	for i := 0; i < VpnProto.MaxPackedControlBlocks+100; i++ {
+		payload = VpnProto.AppendPackedControlBlock(payload, Enums.PACKET_SOCKS5_CONNECTED, 7, 0, 0, 0)
+	}
+	packet := VpnProto.Packet{SessionID: 1, PacketType: Enums.PACKET_PACKED_CONTROL_BLOCKS, Payload: payload}
+	if err := handlePackedControlBlocks(ctx, packet, nil); err != nil {
+		t.Fatalf("handlePackedControlBlocks returned error: %v", err)
+	}
+	if ctx.handledConnects != VpnProto.MaxPackedControlBlocks {
+		t.Fatalf("dispatched %d blocks, want cap %d", ctx.handledConnects, VpnProto.MaxPackedControlBlocks)
+	}
+}
+
+func TestPackedControlBlocksRejectsNonPackableInnerTypes(t *testing.T) {
+	ctx := &packedTestClientContext{}
+	var payload []byte
+	for _, ptype := range []uint8{Enums.PACKET_STREAM_DATA, Enums.PACKET_STREAM_SYN, Enums.PACKET_PACKED_CONTROL_BLOCKS, Enums.PACKET_PING} {
+		payload = VpnProto.AppendPackedControlBlock(payload, ptype, 7, 0, 0, 0)
+	}
+	packet := VpnProto.Packet{SessionID: 1, PacketType: Enums.PACKET_PACKED_CONTROL_BLOCKS, Payload: payload}
+	if err := handlePackedControlBlocks(ctx, packet, nil); err != nil {
+		t.Fatalf("handlePackedControlBlocks returned error: %v", err)
+	}
+	if ctx.preprocessCalls != 0 || ctx.handledConnects != 0 {
+		t.Fatalf("non-packable inner types dispatched: preprocess=%d connects=%d", ctx.preprocessCalls, ctx.handledConnects)
+	}
+}

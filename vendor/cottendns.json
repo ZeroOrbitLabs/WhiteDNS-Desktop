@@ -5,7 +5,8 @@
   "update": "Aligned embedded CottenDNS core with production server v2026.11.04.181141-ac8e86e (was app-engine line 750670318c21 with newer CottenMax traffic-profile/FEC changes the server does not run).",
   "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "source_snapshot": "CottenDNS/COTTEN_CORE_SNAPSHOT.json",
-  "local_tree_sha256": "5e9a032c9b9dcf106d7f8020ce28723612ae16d056fb71c46894e467f46e78d8",
-  "local_tree_recorded": "2026-12-26 security hardening (audit-20261226); hash over sorted path+content of tracked and new files in the directory",
-  "local_patch_summary": "32 files changed, 924 insertions(+), 385 deletions(-)"
+  "local_tree_sha256": "f2725cfa50df2bde4ec4d2b2fa3bd0763aa74f941628c4afc495c4a88a16c9f7",
+  "local_tree_recorded": "2026-12-27 verify-vendor-pins.py --update-tree-hashes",
+  "local_patch_summary": "32 files changed, 924 insertions(+), 385 deletions(-)",
+  "local_tree_hash_algorithm": "sha256(sorted repo-relative path + NUL + sha256(content, CRLF normalized to LF for text files without NUL bytes) hex + LF) over tracked and untracked non-ignored files"
 }

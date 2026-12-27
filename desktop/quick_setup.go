@@ -111,7 +111,7 @@ func (a *App) saveQuickSetupLocked(next model.AppState) (model.AppState, error) 
 		return model.CloneAppState(a.state), err
 	}
 	a.state = saved
-	return saved, nil
+	return model.CloneAppState(saved), nil
 }
 
 func (a *App) ImportGlobalResolverFile() (model.ResolverImportResult, error) {
@@ -162,5 +162,5 @@ func (a *App) importGlobalResolverFilePath(path string) (model.ResolverImportRes
 		_ = a.store.RemoveManagedResolverFile(profile.ResolverFile)
 		return model.ResolverImportResult{State: model.CloneAppState(a.state)}, err
 	}
-	return model.ResolverImportResult{State: saved, Profile: profile, Imported: profile.ResolverCount, Skipped: profile.ResolverInvalidCount}, nil
+	return model.ResolverImportResult{State: saved, Profile: cloneResolverProfile(profile), Imported: profile.ResolverCount, Skipped: profile.ResolverInvalidCount}, nil
 }

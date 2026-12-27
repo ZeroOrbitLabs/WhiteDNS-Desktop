@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"path/filepath"
 	goruntime "runtime"
 
@@ -86,13 +87,18 @@ func defaultBackupFilename(now time.Time) string {
 // large legitimate backups, which previously failed as "too large".
 func (a *App) ImportBackupFile() (model.AppState, error) {
 	if a.ctx == nil {
-		return model.CloneAppState(a.state), fmt.Errorf("file picker is unavailable")
+		return a.GetAppState(), fmt.Errorf("file picker is unavailable")
 	}
-	a.mu.Lock()
-	disconnected := a.state.Runtime.Status == model.RuntimeDisconnected || a.state.Runtime.Status == model.RuntimeFailed
-	a.mu.Unlock()
-	if !disconnected {
-		return model.CloneAppState(a.state), fmt.Errorf("backup can only be restored while disconnected")
+	// Hold the connection activity slot for the whole restore (picker
+	// included) so a connection/test cannot start from the old state
+	// while the backup is being read, or from a half-replaced state.
+	release, ok := a.tryAcquireActivity("backup-restore")
+	if !ok {
+		return a.GetAppState(), fmt.Errorf("another connection activity is already starting")
+	}
+	defer release()
+	if !a.backupRestoreAllowed() {
+		return a.GetAppState(), fmt.Errorf("backup can only be restored while disconnected")
 	}
 	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Open WhiteDNS full backup",
@@ -102,24 +108,43 @@ func (a *App) ImportBackupFile() (model.AppState, error) {
 		},
 	})
 	if err != nil {
-		return model.CloneAppState(a.state), err
+		return a.GetAppState(), err
 	}
 	if strings.TrimSpace(path) == "" {
-		return model.CloneAppState(a.state), nil
+		return a.GetAppState(), nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return model.CloneAppState(a.state), fmt.Errorf("open backup: %w", err)
+		return a.GetAppState(), fmt.Errorf("open backup: %w", err)
 	}
 	defer file.Close()
-	next, err := a.store.ImportBackupReader(file, maxBackupFileBytes)
+	return a.restoreBackupFromReader(file)
+}
+
+// restoreBackupFromReader imports and applies a backup in one critical
+// section. ImportBackupReader persists to the store (and writes resolver
+// files) itself, so the disconnected re-check must happen before it runs,
+// under the same lock that connection start uses to publish its status —
+// otherwise a connection that started while the picker was open would have
+// its on-disk state replaced underneath it.
+func (a *App) restoreBackupFromReader(reader io.Reader) (model.AppState, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state.Runtime.Status != model.RuntimeDisconnected && a.state.Runtime.Status != model.RuntimeFailed {
+		return model.CloneAppState(a.state), fmt.Errorf("backup can only be restored while disconnected")
+	}
+	next, err := a.store.ImportBackupReader(reader, maxBackupFileBytes)
 	if err != nil {
 		return model.CloneAppState(a.state), err
 	}
-	a.mu.Lock()
 	a.state = next
-	a.mu.Unlock()
-	return next, nil
+	return model.CloneAppState(a.state), nil
+}
+
+func (a *App) backupRestoreAllowed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state.Runtime.Status == model.RuntimeDisconnected || a.state.Runtime.Status == model.RuntimeFailed
 }
 
 // writePrivateFile writes sensitive plaintext (backups contain keys) with

@@ -842,3 +842,30 @@ func testStormDNSImportLink(t *testing.T, name, domain, key string) string {
 	}
 	return "stormdns://" + base64.RawURLEncoding.EncodeToString(raw)
 }
+
+func TestSettingsProfileSelectionLockedWhileConnected(t *testing.T) {
+	app := testConnectionLockedApp(t, model.RuntimeConnected)
+	selected := app.state.SelectedSettingsProfileID
+
+	saved, err := app.SaveSettingsProfile(model.SettingsProfile{Name: "While connected", ImportType: model.ImportTypeMasterDNS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.SelectedSettingsProfileID != selected {
+		t.Fatalf("save changed selected settings while connected: %q", saved.SelectedSettingsProfileID)
+	}
+	imported, err := app.ImportSettingsProfileToml("LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = 18081\n", "Imported", model.ImportTypeMasterDNS, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.SelectedSettingsProfileID != selected {
+		t.Fatalf("import changed selected settings while connected: %q", imported.SelectedSettingsProfileID)
+	}
+	// Deleting the selected (non-built-in) settings profile is rejected.
+	custom := model.SettingsProfile{ID: "settings-custom", Name: "Custom", ImportType: model.ImportTypeMasterDNS}
+	app.state.SettingsProfiles = append(app.state.SettingsProfiles, custom)
+	app.state.SelectedSettingsProfileID = custom.ID
+	if _, err := app.DeleteSettingsProfile(custom.ID); err == nil {
+		t.Fatal("deleting selected settings while connected must be rejected")
+	}
+}

@@ -26,25 +26,29 @@ func TestWindowsProxyRefreshesBrowsersAndRestoresPACAndExclusions(t *testing.T) 
 			refreshes++
 			return "", nil
 		}
-		if name != "reg" || len(args) < 4 {
+		if name != "reg" || len(args) < 2 {
 			t.Fatal("unexpected command")
 		}
-		key := args[3]
 		switch args[0] {
 		case "query":
-			v, ok := values[key]
-			if !ok {
-				return "", errors.New("not found")
+			// Whole-key query: list every present value, omit absent ones.
+			lines := []string{`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings`}
+			for _, name := range []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"} {
+				v, ok := values[name]
+				if !ok {
+					continue
+				}
+				kind := "REG_SZ"
+				if name == "ProxyEnable" {
+					kind = "REG_DWORD"
+				}
+				lines = append(lines, fmt.Sprintf("    %s    %s    %s", name, kind, v))
 			}
-			kind := "REG_SZ"
-			if key == "ProxyEnable" {
-				kind = "REG_DWORD"
-			}
-			return fmt.Sprintf("%s %s %s", key, kind, v), nil
+			return strings.Join(lines, "\n"), nil
 		case "add":
-			values[key] = args[7]
+			values[args[3]] = args[7]
 		case "delete":
-			delete(values, key)
+			delete(values, args[3])
 		default:
 			t.Fatal("unexpected registry action")
 		}
@@ -84,8 +88,10 @@ func TestLinuxSystemProxyGuardGNOMERestoresSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner.gsettings["org.gnome.system.proxy|mode"] = "'manual'"
-	runner.gsettings["org.gnome.system.proxy.http|host"] = "'127.0.0.1'"
-	runner.gsettings["org.gnome.system.proxy.http|port"] = "1088"
+	for _, schema := range []string{"http", "https", "socks"} {
+		runner.gsettings["org.gnome.system.proxy."+schema+"|host"] = "'127.0.0.1'"
+		runner.gsettings["org.gnome.system.proxy."+schema+"|port"] = "1088"
+	}
 	if err := guard.Verify(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +123,9 @@ func TestLinuxSystemProxyGuardKDERestoresSnapshot(t *testing.T) {
 	}
 	runner.kde["ProxyType"] = "1"
 	runner.kde["httpProxy"] = "http://127.0.0.1:1088"
+	runner.kde["httpsProxy"] = "http://127.0.0.1:1088"
+	runner.kde["socksProxy"] = "socks://127.0.0.1:1088"
+	runner.kde["ftpProxy"] = "http://127.0.0.1:1088"
 	if err := guard.Verify(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +197,12 @@ func TestPrepareSystemProxyGuardSkipsWhenDisabled(t *testing.T) {
 	}
 }
 
-func TestMixedSystemProxyUsesHTTPOnly(t *testing.T) {
-	if got := normalizeSystemProxyProtocol("mixed"); got != "http" {
-		t.Fatalf("expected mixed system proxy protocol to use http, got %q", got)
+func TestMixedSystemProxyClaimsHTTPAndSOCKS(t *testing.T) {
+	if got := normalizeSystemProxyProtocol("mixed"); got != "mixed" {
+		t.Fatalf("expected mixed system proxy protocol to stay mixed, got %q", got)
 	}
-	if server := windowsProxyServerValue("127.0.0.1", 1088, normalizeSystemProxyProtocol("mixed")); strings.Contains(server, "socks=") {
-		t.Fatalf("expected mixed Windows proxy value to omit socks, got %q", server)
+	if server := windowsProxyServerValue("127.0.0.1", 1088, normalizeSystemProxyProtocol("mixed")); !strings.Contains(server, "socks=127.0.0.1:1088") {
+		t.Fatalf("expected mixed Windows proxy value to include socks, got %q", server)
 	}
 
 	var commands []string
@@ -210,10 +219,59 @@ func TestMixedSystemProxyUsesHTTPOnly(t *testing.T) {
 	if err := guard.Apply(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range commands {
-		if strings.Contains(command, "socksfirewall") {
-			t.Fatalf("expected mixed macOS proxy to avoid SOCKS command, got %q", command)
+	joined := strings.Join(commands, "\n")
+	for _, want := range []string{"-setwebproxy", "-setsecurewebproxy", "-setsocksfirewallproxy", "-setsocksfirewallproxystate Wi-Fi on"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("mixed macOS proxy must claim %s, commands:\n%s", want, joined)
 		}
+	}
+}
+
+func TestSystemProxyCaptureFailureFailsClosed(t *testing.T) {
+	// macOS: a failed -get* must abort capture, not snapshot "no proxy".
+	macRunner := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] == "-listallnetworkservices" {
+			return "Wi-Fi\n", nil
+		}
+		return "", errors.New("networksetup failed")
+	}
+	if _, err := newMacOSSystemProxyGuard(context.Background(), macRunner, "127.0.0.1", 1088, "mixed"); err == nil {
+		t.Fatal("macOS capture failure must fail closed")
+	}
+	// Windows: any whole-key query failure must abort capture.
+	winRunner := func(_ context.Context, _ string, args ...string) (string, error) {
+		return "", errors.New("access denied")
+	}
+	if _, err := newWindowsSystemProxyGuard(context.Background(), winRunner, "127.0.0.1", 1088, "mixed"); err == nil {
+		t.Fatal("Windows capture failure must fail closed")
+	}
+	// Absent values simply do not appear in the whole-key output; this is
+	// locale-independent, unlike reg.exe's localized error text.
+	missingRunner := func(_ context.Context, _ string, args ...string) (string, error) {
+		return "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\n    ProxyEnable    REG_DWORD    0x0\n", nil
+	}
+	guard, err := newWindowsSystemProxyGuard(context.Background(), missingRunner, "127.0.0.1", 1088, "mixed")
+	if err != nil {
+		t.Fatalf("missing registry values are a valid snapshot: %v", err)
+	}
+	if _, _, exists := parseWindowsRegValue(guard.Snapshot().Values["AutoConfigURL"], "AutoConfigURL"); exists {
+		t.Fatal("absent AutoConfigURL must snapshot as absent")
+	}
+}
+
+func TestGNOMEVerifyRejectsStaleSOCKSProxy(t *testing.T) {
+	runner := newFakeSystemProxyRunner()
+	runner.seedGNOME()
+	runner.gsettings["org.gnome.system.proxy|mode"] = "'manual'"
+	for _, schema := range []string{"http", "https"} {
+		runner.gsettings["org.gnome.system.proxy."+schema+"|host"] = "'127.0.0.1'"
+		runner.gsettings["org.gnome.system.proxy."+schema+"|port"] = "1088"
+	}
+	runner.gsettings["org.gnome.system.proxy.socks|host"] = "'old.proxy'"
+	runner.gsettings["org.gnome.system.proxy.socks|port"] = "9050"
+	guard := &linuxSystemProxyGuard{runner: runner.run, expectedHost: "127.0.0.1", expectedPort: 1088, protocol: "mixed", snapshot: systemProxySnapshot{Backend: "gnome"}}
+	if err := guard.Verify(context.Background()); err == nil {
+		t.Fatal("verify must reject a stale SOCKS proxy outside the tunnel")
 	}
 }
 
@@ -317,4 +375,73 @@ func kdeConfigKey(args []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func TestKDEAndMacVerifyRejectStaleSOCKSProxy(t *testing.T) {
+	kde := newFakeSystemProxyRunner()
+	kde.seedKDE()
+	kde.kde["ProxyType"] = "1"
+	kde.kde["httpProxy"] = "http://127.0.0.1:1088"
+	kde.kde["httpsProxy"] = "http://127.0.0.1:1088"
+	kde.kde["ftpProxy"] = "http://127.0.0.1:1088"
+	kde.kde["socksProxy"] = "socks://old.proxy:9050"
+	kdeGuard := &linuxSystemProxyGuard{runner: kde.run, expectedHost: "127.0.0.1", expectedPort: 1088, protocol: "mixed", snapshot: systemProxySnapshot{Backend: "kde", Version: "6"}}
+	if err := kdeGuard.Verify(context.Background()); err == nil {
+		t.Fatal("KDE verify must reject a stale SOCKS proxy")
+	}
+
+	macGuard := &macOSSystemProxyGuard{
+		runner: func(_ context.Context, _ string, args ...string) (string, error) {
+			if args[0] == "-getsocksfirewallproxy" && args[1] == "Ethernet" {
+				return "Enabled: Yes\nServer: old.proxy\nPort: 9050\n", nil
+			}
+			return "Enabled: Yes\nServer: 127.0.0.1\nPort: 1088\n", nil
+		},
+		expectedHost: "127.0.0.1",
+		expectedPort: 1088,
+		protocol:     "mixed",
+		services:     []string{"Wi-Fi", "Ethernet"},
+	}
+	if err := macGuard.Verify(context.Background()); err == nil {
+		t.Fatal("macOS verify must reject a stale SOCKS proxy on any service")
+	}
+	macGuard.services = nil
+	if err := macGuard.Verify(context.Background()); err == nil {
+		t.Fatal("macOS verify with no services must not pass")
+	}
+}
+
+func TestHTTPOnlyProxyClearsAndRejectsStaleSOCKS(t *testing.T) {
+	gnome := newFakeSystemProxyRunner()
+	gnome.seedGNOME()
+	gnome.gsettings["org.gnome.system.proxy|mode"] = "'manual'"
+	for _, schema := range []string{"http", "https"} {
+		gnome.gsettings["org.gnome.system.proxy."+schema+"|host"] = "'127.0.0.1'"
+		gnome.gsettings["org.gnome.system.proxy."+schema+"|port"] = "1088"
+	}
+	gnome.gsettings["org.gnome.system.proxy.socks|host"] = "'old.proxy'"
+	gnome.gsettings["org.gnome.system.proxy.socks|port"] = "9050"
+	gnomeGuard := &linuxSystemProxyGuard{runner: gnome.run, expectedHost: "127.0.0.1", expectedPort: 1088, protocol: "http", snapshot: systemProxySnapshot{Backend: "gnome"}}
+	if err := gnomeGuard.Verify(context.Background()); err == nil {
+		t.Fatal("GNOME http verify must reject a stale SOCKS proxy")
+	}
+	if err := gnomeGuard.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := gnomeGuard.Verify(context.Background()); err != nil {
+		t.Fatalf("GNOME http apply must clear the SOCKS slot: %v", err)
+	}
+
+	macGuard := &macOSSystemProxyGuard{
+		runner: func(_ context.Context, _ string, args ...string) (string, error) {
+			if args[0] == "-getsocksfirewallproxy" {
+				return "Enabled: Yes\nServer: old.proxy\nPort: 9050\n", nil
+			}
+			return "Enabled: Yes\nServer: 127.0.0.1\nPort: 1088\n", nil
+		},
+		expectedHost: "127.0.0.1", expectedPort: 1088, protocol: "http", services: []string{"Wi-Fi"},
+	}
+	if err := macGuard.Verify(context.Background()); err == nil {
+		t.Fatal("macOS http verify must reject an enabled stale SOCKS proxy")
+	}
 }

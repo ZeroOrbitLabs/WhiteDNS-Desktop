@@ -1542,3 +1542,82 @@ func TestDefaultValidatorRangeCSVIsEmbeddedOnly(t *testing.T) {
 		t.Fatal("planted CWD filtered_ipv4.csv was used")
 	}
 }
+
+func TestUpgradeScannerStartFailureDoesNotCorruptManualScan(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	app.scannerState = model.ScannerState{
+		Status: model.ScannerRunning,
+		Mode:   dnsScannerModeManual,
+		Phase:  "scanning",
+		Total:  10,
+	}
+	before := app.scannerState
+	app.failConnectionUpgradeScanner(connectionUpgradeScanPlan{}, errors.New("boom"))
+	if !reflect.DeepEqual(app.scannerState, before) {
+		t.Fatalf("manual scan corrupted by upgrade failure: %#v", app.scannerState)
+	}
+	// Nothing running: the upgrade failure is recorded as before.
+	app.scannerState = model.ScannerState{Status: model.ScannerIdle, Mode: dnsScannerModeManual}
+	app.failConnectionUpgradeScanner(connectionUpgradeScanPlan{}, errors.New("boom"))
+	if app.scannerState.Status != model.ScannerFailed || app.scannerState.Mode != dnsScannerModeUpgrade || app.scannerState.Error != "boom" {
+		t.Fatalf("idle upgrade failure not recorded: %#v", app.scannerState)
+	}
+}
+
+func TestApplyScannerUpgradeWithNoResolversKeepsRestartAvailable(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	app.scannerResultsPath = filepath.Join(t.TempDir(), "results.txt")
+	if err := os.WriteFile(app.scannerResultsPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.scannerState = model.ScannerState{
+		Status:           model.ScannerCompleted,
+		Mode:             dnsScannerModeUpgrade,
+		RestartAvailable: true,
+	}
+	if _, err := app.ApplyScannerConnectionUpgrade("runtime"); err == nil {
+		t.Fatal("expected empty-resolver apply to fail")
+	}
+	if !app.scannerState.RestartAvailable {
+		t.Fatal("failed apply consumed RestartAvailable")
+	}
+}
+
+func TestScannerInputStillCurrentLocked(t *testing.T) {
+	app := &App{scannerInputPath: "/tmp/current.resolvers"}
+	if !app.scannerInputStillCurrentLocked("/tmp/current.resolvers") {
+		t.Fatal("current input rejected")
+	}
+	if app.scannerInputStillCurrentLocked("/tmp/replaced.resolvers") {
+		t.Fatal("replaced input accepted")
+	}
+}
+
+func TestApplyScannerUpgradeSaveFailureRestoresRestartAvailable(t *testing.T) {
+	app := &App{state: model.DefaultAppState()}
+	dir := t.TempDir()
+	// Make SaveState fail: state.json is a directory.
+	if err := os.Mkdir(filepath.Join(dir, "state.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app.store = profiles.NewStore(filepath.Join(dir, "state.json"))
+	app.scannerResultsPath = filepath.Join(dir, "results.txt")
+	if err := os.WriteFile(app.scannerResultsPath, []byte("1.1.1.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.scannerState = model.ScannerState{
+		Status:           model.ScannerCompleted,
+		Mode:             dnsScannerModeUpgrade,
+		RestartAvailable: true,
+		ValidResolvers:   []string{"1.1.1.1"},
+	}
+	if _, err := app.ApplyScannerConnectionUpgrade("save"); err == nil {
+		t.Fatal("expected apply to fail when saving fails")
+	}
+	if !app.scannerState.RestartAvailable {
+		t.Fatal("save failure consumed RestartAvailable; retry must stay possible")
+	}
+	if app.scannerState.Message != "VPN restart with scanned resolvers failed" || app.scannerState.Error == "" {
+		t.Fatalf("restore path not exercised: %#v", app.scannerState)
+	}
+}

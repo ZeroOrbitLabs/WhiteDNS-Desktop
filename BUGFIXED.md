@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.25
+- Fresh debug of 1.4.24: 0 critical, 2 high, 12 medium, 23 low — all fixed, each fix individually GO-reviewed by Claude Opus 5.6. High: profile test took over system proxy/TUN route in VPN/TUN mode; VPN mixed mode left a pre-existing SOCKS proxy active outside the tunnel. See the CHANGELOG desktop-v1.4.25 entry for the full list and the unchanged residuals (CottenMax session binding, Soar zone, 8-bit cookie).
+
 ## 1.4.24
 - ACK/RTO residual from 1.4.23 fixed in MasterDnsVPN, StormDNS and CottenDNS: ACKs are accepted only for packets actually dequeued for transmission, including tracked control and the terminal waitingAck packet; regression test `TestReceiveAckIgnoresUnsentDataAfterRTORequeue` in each engine. No wire change.
 - Release binaries now have GitHub artifact attestation (build provenance) in addition to SHA256SUMS; see README verification steps. Not OS code signing/notarization.

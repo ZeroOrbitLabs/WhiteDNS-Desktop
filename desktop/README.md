@@ -5,7 +5,7 @@ Wails v2 desktop client for running the MasterDNS/StormDNS, CottenDNS or Soar Go
 ## Release notes
 
 - [Persian quick download guide](./DOWNLOAD_GUIDE_FA.md)
-- [Persian release note for users](./RELEASE_NOTES_FA.md)
+- [Persian release note for users](./RELEASE_NOTES_FA.md) (historical 1.0.0 note, kept for reference; asset names there are outdated — use the download guide above)
 - [Persian Telegram announcement draft](./TELEGRAM_ANNOUNCEMENT_FA.md)
 
 ## Windows downloads
@@ -16,9 +16,9 @@ Do not download `Windows ARM64` unless the device is specifically a Windows-on-A
 
 ## macOS downloads
 
-For Apple Silicon Macs, download the `macos-arm64.zip` release asset. For Intel Macs, download `macos-amd64.zip`.
+macOS ships as a single universal build for Apple Silicon and Intel: download `WhiteDNS-Desktop-<version>-macos-universal.dmg` (or the matching `macos-universal.zip`). There are no separate per-architecture macOS assets.
 
-Use the ZIP from the GitHub Release assets. Do not distribute a raw `.app` folder from GitHub Actions artifacts, because artifact downloads can strip executable permissions and macOS will show "The application can't be opened."
+Use the DMG/ZIP from the GitHub Release assets. Do not distribute a raw `.app` folder from GitHub Actions artifacts, because artifact downloads can strip executable permissions and macOS will show "The application can't be opened."
 
 ## Development
 
@@ -34,7 +34,7 @@ CottenDNS is vendored at the repository root from the immutable commit recorded 
 
 Resolver profiles accept IPv4, IPv6, bracketed IPv6 ports, and bounded IPv4/IPv6 CIDRs. CottenDNS defaults to IPv4 with a warm IPv6 fallback; `RESOLVER_IP_MODE` in the CottenDNS option editor can select `dual`, `ipv4`, or `ipv6` explicitly. Helper binaries are only loaded from the embedded copies (hash-verified on extraction) or the managed `clients/`/`cores/` folders beside the app or in its config directory; the working directory and `PATH` are never searched.
 
-The public proxy is always served by Xray-core pinned to `v26.3.27`. During packaging, `make` reuses a matching core from `.cache/xray/` or `cores/`; if missing, it downloads the requested XTLS release asset. For development overrides, set `WHITEDNS_XRAY_BIN=/absolute/path/to/xray`.
+The public proxy is always served by Xray-core pinned to `v26.3.27`. During packaging, `make` reuses a core from `.cache/xray/` or `cores/` only when its extracted files match the SHA-256 hashes pinned in `vendor/xray.json` for the exact target and version; otherwise it downloads the XTLS release asset and verifies the archive and extracted files against the pinned hashes. For development overrides, set `WHITEDNS_XRAY_BIN=/absolute/path/to/xray`.
 
 Runtime profile data is stored under the platform user config directory in `WhiteDNS Desktop/state.json`. Only one instance runs at a time.
 
@@ -57,15 +57,15 @@ Chart probes reuse a session-scoped proxy/TLS connection, allow up to 20 seconds
 
 `make build-mac` and `make build-windows` can run from macOS. `make all` builds Linux packages from non-Linux hosts through Docker. If Docker is not available, run `make build-linux` on a Linux host or use the `Desktop Release Builds` GitHub Actions workflow.
 
-`make all` builds stripped/minified release packages for the desktop matrix. The default matrix stages macOS amd64/arm64 separately, Windows amd64/arm64, and Linux amd64/arm64. Override `ALL_MACOS_PLATFORMS`, `ALL_WINDOWS_PLATFORMS`, or `ALL_LINUX_PLATFORMS` to change the matrix.
+`make all` builds stripped/minified release packages for the desktop matrix. The default matrix stages macOS amd64 and arm64 legs (the release workflow builds one universal macOS package instead), Windows amd64/arm64, and Linux amd64/arm64; the macOS leg requires a macOS host and fails loudly elsewhere — set `ALL_MACOS_PLATFORMS=` to explicitly skip it. Override `ALL_MACOS_PLATFORMS`, `ALL_WINDOWS_PLATFORMS`, or `ALL_LINUX_PLATFORMS` to change the matrix.
 
-Linux release jobs also publish native distro packages and an amd64 AppImage. Linux x64 users who want the least package-manager friction should try the `.AppImage` first. Debian and Ubuntu users can use the `.deb` package, RPM-based distributions can use the `.rpm` package, and the `.tar.gz` archive remains available as a portable fallback that still needs GTK 3 plus the matching WebKitGTK runtime from the distribution.
+Linux release jobs also publish native distro packages and an amd64 AppImage. Linux x64 users who want the least package-manager friction should try the `.AppImage` first. Debian and Ubuntu users can use the `.deb` package, RPM-based distributions can use the `.rpm` package, and the `.tar.gz` archive remains available as a portable fallback. Every Linux format, including the AppImage, needs GTK 3 plus WebKitGTK 4.1 from the distribution.
 
-For newer RPM-based distributions that provide WebKitGTK 4.1 instead of 4.0, use the `linux-amd64-webkit41.rpm` asset. The older WebKitGTK 4.0 Linux assets remain for older distributions.
+All Linux assets require WebKitGTK 4.1 from your distribution (there are no WebKitGTK 4.0 or `-webkit41`-suffixed assets): `linux-amd64` / `linux-arm64` tar.gz, .deb and .rpm, an amd64 AppImage, and an amd64 Arch Linux `.pkg.tar.zst` package.
 
-Pass the release version with `VERSION=1.0.0`, or use the GNU-make-safe flag form `make all -- --version 1.0.0`. Release staging writes platform folders under `build/releases/all/` and versioned compressed assets such as `WhiteDNS-Desktop-1.2.1-macos-arm64.zip`.
+Pass the release version with `VERSION=1.0.0`, or use the GNU-make-safe flag form `make all -- --version 1.0.0`. Release staging writes platform folders under `build/releases/all/` and versioned compressed assets such as `WhiteDNS-Desktop-<version>-macos-universal.zip`.
 
-For Ubuntu 24.04+ Linux builds, pass `LINUX_GO_TAGS=webkit2_41` and install `libwebkit2gtk-4.1-dev`. Ubuntu 22.04 builds can use the default WebKitGTK 4.0 dependency. To build native Linux packages locally, install `dpkg-deb` and `rpmbuild`, then run `make package-linux-distros`. To include an amd64 AppImage, also include `appimage` in `LINUX_PACKAGE_FORMATS`; the packaging script downloads linuxdeploy unless `LINUXDEPLOY_BIN` points to an executable local copy.
+Linux builds require WebKitGTK 4.1: pass `LINUX_GO_TAGS=webkit2_41` (the default) and install `libwebkit2gtk-4.1-dev`. To build native Linux packages locally, install `dpkg-deb` and `rpmbuild`, then run `make package-linux-distros`. To include an amd64 AppImage, also include `appimage` in `LINUX_PACKAGE_FORMATS`; the packaging script downloads linuxdeploy unless `LINUXDEPLOY_BIN` points to an executable local copy.
 
 Useful targets:
 

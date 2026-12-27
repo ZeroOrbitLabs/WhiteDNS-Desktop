@@ -22,8 +22,14 @@ func handlePackedControlBlocks(c ClientContext, packet VpnProto.Packet, addr *ne
 	payload := packet.Payload
 	const blockSize = 7
 
-	for i := 0; i+blockSize <= len(payload); i += blockSize {
+	for i := 0; i+blockSize <= len(payload) && i/blockSize < VpnProto.MaxPackedControlBlocks; i += blockSize {
 		pType := payload[i]
+		if !VpnProto.IsPackableControlPacket(pType, 0) {
+			// Only payload-less control types a legitimate sender may pack
+			// are dispatched; anything else (data, SYN, nested packed, ...)
+			// must arrive as its own packet.
+			continue
+		}
 		streamID := uint16(payload[i+1])<<8 | uint16(payload[i+2])
 		seqNum := uint16(payload[i+3])<<8 | uint16(payload[i+4])
 		fragID := payload[i+5]

@@ -1,1 +1,48 @@
-{"archive_sha256":{"Xray-linux-64.zip":"23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae","Xray-linux-arm64-v8a.zip":"4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c","Xray-macos-64.zip":"f5b0471d3459eff1b82e48af0aeac186abcc3298210070afbbbd8437a4e8b203","Xray-macos-arm64-v8a.zip":"2e93a67e8aa1936ecefb307e120830fcbd4c643ab9b1c46a2d0838d5f8409eaf","Xray-windows-64.zip":"d004c39288ce9ada487c6f398c7c545f7d749e44bdfdd59dbc9f865afba4e1ad","Xray-windows-arm64-v8a.zip":"35d4ed6ec21224fb22b07c2c3f672e2350cd536f2c74d309150175a76365ea88"},"directory":"desktop/cores (downloaded at build time, not vendored in git)","repository":"https://github.com/XTLS/Xray-core","update":"Downloaded by desktop/scripts/install-xray-core.sh; every release archive is verified against the SHA-256 pinned in that script (from the official .zip.dgst files) before use, and the build cache is only trusted when the recorded archive hash marker is present.","version":"v26.3.27"}
+{
+  "archive_sha256": {
+    "Xray-linux-64.zip": "23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae",
+    "Xray-linux-arm64-v8a.zip": "4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c",
+    "Xray-macos-64.zip": "f5b0471d3459eff1b82e48af0aeac186abcc3298210070afbbbd8437a4e8b203",
+    "Xray-macos-arm64-v8a.zip": "2e93a67e8aa1936ecefb307e120830fcbd4c643ab9b1c46a2d0838d5f8409eaf",
+    "Xray-windows-64.zip": "d004c39288ce9ada487c6f398c7c545f7d749e44bdfdd59dbc9f865afba4e1ad",
+    "Xray-windows-arm64-v8a.zip": "35d4ed6ec21224fb22b07c2c3f672e2350cd536f2c74d309150175a76365ea88"
+  },
+  "directory": "desktop/cores (downloaded at build time, not vendored in git)",
+  "repository": "https://github.com/XTLS/Xray-core",
+  "update": "Downloaded by desktop/scripts/install-xray-core.sh; every release archive is verified against the pinned SHA-256 (from the official .zip.dgst files) before use, extracted files are verified against extracted_sha256, and the build cache or a pre-seeded cores/ directory is only trusted when verify-xray-cache.py confirms the pinned extracted hashes for the exact target and version.",
+  "version": "v26.3.27",
+  "extracted_sha256": {
+    "linux/amd64": {
+      "xray-linux-amd64": "8255dd939c34cf966cc91517b6324dd3c8d0bcf49ffac8beca049a38c46845ed",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9"
+    },
+    "linux/arm64": {
+      "xray-linux-arm64": "c2d20a7045250497083afea0d79db0672f6c89a25aaaf37c92de034d6b764b04",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9"
+    },
+    "darwin/amd64": {
+      "xray-darwin-amd64": "afd0eaebb77994a18f29b00c5f50a4f7fbb77da06e24352d43035f3cad3c3786",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9"
+    },
+    "darwin/arm64": {
+      "xray-darwin-arm64": "5d9dd24c0aba4b6cfcc6a33a5d67f854816ee17f392bf932ec8176da46f7e404",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9"
+    },
+    "windows/amd64": {
+      "xray-windows-amd64.exe": "15c2d007954ac53ba69b80ec91242786b3c0b71d52649165b4ca1d5cc96ef8f1",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9",
+      "wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+    },
+    "windows/arm64": {
+      "xray-windows-arm64.exe": "e3340409afd87c1cd928e19208c78cb7271e9f95777aa5122db30759b6d2dc81",
+      "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
+      "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9",
+      "wintun.dll": "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80"
+    }
+  }
+}

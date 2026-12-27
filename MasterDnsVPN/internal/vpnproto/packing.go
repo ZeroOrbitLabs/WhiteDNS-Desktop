@@ -17,6 +17,15 @@ import (
 // Structure: Type(1) + StreamID(2) + SeqNum(2) + FragID(1) + Total(1) = 7 Bytes
 const PackedControlBlockSize = 7
 
+// MaxPackedControlBlocks caps how many packed control blocks a receiver
+// dispatches from a single PACKET_PACKED_CONTROL_BLOCKS payload. A
+// legitimate sender packs at most CalculateMaxPackedBlocks(MTU, 80,
+// batch); with the download MTU clamped to 4096 that is at most ~468
+// blocks, so 512 never truncates a legitimate frame. Without a cap, a
+// small compressed payload could expand into thousands of dispatched
+// control blocks in one packet.
+const MaxPackedControlBlocks = 512
+
 // IsPackableControlPacket returns true if a packet type is eligible for packing.
 // Only control packets without payload should be packed.
 func IsPackableControlPacket(packetType uint8, payloadLen int) bool {

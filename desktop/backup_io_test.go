@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,5 +72,38 @@ func TestActivityGateAndSingleInstanceLock(t *testing.T) {
 	defer first.Close()
 	if _, err := acquireSingleInstanceLock(dir); err == nil {
 		t.Fatal("second instance lock acquired")
+	}
+}
+
+func TestImportBackupFileBlockedWhileActivityRunning(t *testing.T) {
+	app := quickSetupApp(t)
+	app.ctx = context.Background()
+	release, ok := app.tryAcquireActivity("connection")
+	if !ok {
+		t.Fatal("activity slot unexpectedly taken")
+	}
+	defer release()
+	if _, err := app.ImportBackupFile(); err == nil || !strings.Contains(err.Error(), "another connection activity is already starting") {
+		t.Fatalf("backup restore must be blocked by the activity slot, got %v", err)
+	}
+}
+
+func TestRestoreBackupFromReaderRejectedWhileConnected(t *testing.T) {
+	app := quickSetupApp(t)
+	backup, err := app.store.ExportBackup(app.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.state.Runtime.Status = "connected"
+	app.state.ConnectionProfiles[0].Name = "live"
+	if _, err := app.restoreBackupFromReader(strings.NewReader(backup)); err == nil {
+		t.Fatal("restore while connected must be rejected")
+	}
+	if app.state.ConnectionProfiles[0].Name != "live" {
+		t.Fatal("rejected restore replaced live state")
+	}
+	app.state.Runtime.Status = "disconnected"
+	if _, err := app.restoreBackupFromReader(strings.NewReader(backup)); err != nil {
+		t.Fatalf("restore while disconnected failed: %v", err)
 	}
 }

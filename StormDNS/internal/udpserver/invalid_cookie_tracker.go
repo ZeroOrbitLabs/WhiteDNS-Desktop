@@ -15,7 +15,6 @@ import (
 type invalidCookieTrackerKey struct {
 	sessionID      uint8
 	expectedCookie uint16
-	packetCookie   uint8
 	state          uint8
 }
 
@@ -30,6 +29,7 @@ type invalidCookieTracker struct {
 }
 
 const unknownExpectedCookieMarker = 256
+const maxInvalidCookieTrackerRecords = 16384
 
 func newInvalidCookieTracker() *invalidCookieTracker {
 	return &invalidCookieTracker{
@@ -37,7 +37,7 @@ func newInvalidCookieTracker() *invalidCookieTracker {
 	}
 }
 
-func (t *invalidCookieTracker) Note(sessionID uint8, lookup sessionLookupResult, known bool, packetCookie uint8, nowUnix int64, windowNanos int64, threshold int) bool {
+func (t *invalidCookieTracker) Note(sessionID uint8, lookup sessionLookupResult, known bool, nowUnix int64, windowNanos int64, threshold int) bool {
 	if t == nil || windowNanos <= 0 || threshold <= 0 {
 		return false
 	}
@@ -47,17 +47,27 @@ func (t *invalidCookieTracker) Note(sessionID uint8, lookup sessionLookupResult,
 		expected = uint16(lookup.Cookie)
 	}
 	cutoff := nowUnix - windowNanos
+	// The key deliberately excludes the guessed packet cookie: keying on
+	// it gave every one of the 256 possible guesses its own bucket, so
+	// guessing was never rate-limited. All guesses against one session
+	// share a bucket keyed by the session's real identity.
 	key := invalidCookieTrackerKey{
 		sessionID:      sessionID,
 		expectedCookie: expected,
-		packetCookie:   packetCookie,
 		state:          uint8(lookup.State),
 	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	record := t.records[key]
+	record, exists := t.records[key]
+	if !exists && len(t.records) >= maxInvalidCookieTrackerRecords {
+		// Invalid-cookie tracking is advisory response suppression, not
+		// required for packet rejection. Refuse new state when a keyed
+		// attacker sprays session combinations rather than growing
+		// memory without bound.
+		return false
+	}
 	record.attempts = pruneAttemptTimes(record.attempts, cutoff)
 	record.attempts = appendBoundedAttempt(record.attempts, nowUnix, threshold)
 	if len(record.attempts) < threshold {

@@ -130,6 +130,13 @@ func (c *Client) handleHTTPPlain(ctx context.Context, conn net.Conn, br *bufio.R
 // using the same target-payload format as SOCKS5 CONNECT so the server-side
 // handler can connect to the target without changes.
 func (c *Client) openHTTPTunnel(ctx context.Context, streamConn net.Conn, host string, port uint16, proxyVersion byte, rawConn net.Conn) {
+	if net.ParseIP(host) == nil && len(host) > 255 {
+		// The SOCKS5-style target payload carries the domain length in one
+		// byte; a longer host would wrap the length and corrupt the target.
+		sendHTTPError(rawConn, 400)
+		_ = rawConn.Close()
+		return
+	}
 	if c.cottenMax.Load() != nil {
 		c.serveCottenMaxStream(ctx, streamConn, net.JoinHostPort(host, strconv.Itoa(int(port))), proxyVersion, rawConn)
 		return

@@ -64,9 +64,9 @@ func TestInvalidCookieTrackerStateIsBounded(t *testing.T) {
 	tracker := newInvalidCookieTracker()
 	lookup := sessionLookupResult{State: sessionLookupActive, Cookie: 7}
 	for i := 0; i < maxInvalidCookieTrackerRecords; i++ {
-		tracker.Note(uint16(i), lookup, true, uint8(i), 100, int64(time.Second), 10)
+		tracker.Note(uint16(i), lookup, true, 100, int64(time.Second), 10)
 	}
-	tracker.Note(uint16(maxInvalidCookieTrackerRecords+1), lookup, true, 99, 100, int64(time.Second), 10)
+	tracker.Note(uint16(maxInvalidCookieTrackerRecords+1), lookup, true, 100, int64(time.Second), 10)
 	if got := len(tracker.records); got != maxInvalidCookieTrackerRecords {
 		t.Fatalf("invalid-cookie state count = %d, want %d", got, maxInvalidCookieTrackerRecords)
 	}

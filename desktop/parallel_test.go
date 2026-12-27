@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -537,5 +538,75 @@ func TestTopParallelCandidatesLimitsSpeedStageToThree(t *testing.T) {
 	}
 	if got := []string{top[0].ID, top[1].ID, top[2].ID}; strings.Join(got, ",") != "one,two,three" {
 		t.Fatalf("unexpected top candidates: %#v", got)
+	}
+}
+
+type blockingDialer struct {
+	release chan struct{}
+	conn    *fakeConn
+}
+
+type fakeConn struct {
+	closed atomic.Bool
+}
+
+func (c *fakeConn) Read([]byte) (int, error)         { return 0, errors.New("closed") }
+func (c *fakeConn) Write(b []byte) (int, error)      { return len(b), nil }
+func (c *fakeConn) Close() error                     { c.closed.Store(true); return nil }
+func (c *fakeConn) LocalAddr() net.Addr              { return nil }
+func (c *fakeConn) RemoteAddr() net.Addr             { return nil }
+func (c *fakeConn) SetDeadline(time.Time) error      { return nil }
+func (c *fakeConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *fakeConn) SetWriteDeadline(time.Time) error { return nil }
+
+func (d *blockingDialer) Dial(string, string) (net.Conn, error) {
+	<-d.release
+	return d.conn, nil
+}
+
+func TestSocksDialContextClosesLateConnectionAfterCancel(t *testing.T) {
+	dialer := &blockingDialer{release: make(chan struct{}), conn: &fakeConn{}}
+	dial := socksDialContext(dialer)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := dial(ctx, "tcp", "example.com:443")
+		done <- err
+	}()
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("expected cancelled dial to fail")
+	}
+	close(dialer.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for !dialer.conn.closed.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !dialer.conn.closed.Load() {
+		t.Fatal("late SOCKS connection was leaked instead of closed")
+	}
+}
+
+type contextDialerStub struct{ sawDeadline bool }
+
+func (d *contextDialerStub) Dial(string, string) (net.Conn, error) {
+	return nil, errors.New("plain Dial must not be used")
+}
+func (d *contextDialerStub) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	_, d.sawDeadline = ctx.Deadline()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSocksDialContextUsesContextDialer(t *testing.T) {
+	stub := &contextDialerStub{}
+	dial := socksDialContext(stub)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := dial(ctx, "tcp", "example.com:443"); err == nil {
+		t.Fatal("expected context deadline error")
+	}
+	if !stub.sawDeadline {
+		t.Fatal("context was not passed through to DialContext")
 	}
 }

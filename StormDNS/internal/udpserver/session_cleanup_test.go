@@ -876,3 +876,67 @@ func TestClosedSessionRecordRejectsPostCloseStreamAccess(t *testing.T) {
 		t.Fatal("expected ensureStream0 to no-op after close")
 	}
 }
+
+// Guesses against one session must share a single rate-limit bucket: the
+// tracker key excludes the guessed cookie, so Note has no cookie input and
+// repeated invalid attempts reach the threshold regardless of which cookie
+// values were guessed.
+func TestInvalidCookieTrackerAggregatesGuessesPerSession(t *testing.T) {
+	tracker := newInvalidCookieTracker()
+	lookup := sessionLookupResult{Cookie: 42, State: sessionLookupActive}
+	const window = int64(2_000_000_000)
+	const threshold = 10
+	for i := 1; i < threshold; i++ {
+		if tracker.Note(uint8(7), lookup, true, int64(i), window, threshold) {
+			t.Fatalf("attempt %d emitted before threshold", i)
+		}
+	}
+	if !tracker.Note(uint8(7), lookup, true, int64(threshold), window, threshold) {
+		t.Fatal("threshold attempt did not emit; guesses are not aggregated")
+	}
+	if len(tracker.records) != 1 {
+		t.Fatalf("expected one bucket for the session, got %d", len(tracker.records))
+	}
+	// A different session has its own bucket and starts below threshold.
+	if tracker.Note(uint8(8), lookup, true, int64(threshold), window, threshold) {
+		t.Fatal("different session inherited the first session's bucket")
+	}
+}
+
+func TestServerPackedControlBlocksCapAndAllowlist(t *testing.T) {
+	s := newTestServerForStreamSyn("TCP")
+	view := &sessionRuntimeView{ID: 1}
+	build := func(nonPackable int, tail uint8) VpnProto.Packet {
+		var payload []byte
+		for i := 0; i < nonPackable; i++ {
+			payload = VpnProto.AppendPackedControlBlock(payload, Enums.PACKET_STREAM_DATA, 7, 0, 0, 0)
+		}
+		payload = VpnProto.AppendPackedControlBlock(payload, tail, 7, 0, 0, 0)
+		return VpnProto.Packet{SessionID: 1, PacketType: Enums.PACKET_PACKED_CONTROL_BLOCKS, Payload: payload}
+	}
+	// Non-packable inner types alone are never dispatched.
+	if s.handlePackedControlBlocksRequest(build(3, Enums.PACKET_STREAM_SYN), view) {
+		t.Fatal("non-packable inner blocks were dispatched")
+	}
+	// A packable block within the cap is reached.
+	if !s.handlePackedControlBlocksRequest(build(VpnProto.MaxPackedControlBlocks-1, Enums.PACKET_STREAM_DATA_ACK), view) {
+		t.Fatal("packable block within cap was not dispatched")
+	}
+	// A packable block beyond the cap is not reached.
+	if s.handlePackedControlBlocksRequest(build(VpnProto.MaxPackedControlBlocks, Enums.PACKET_STREAM_DATA_ACK), view) {
+		t.Fatal("block beyond cap was dispatched")
+	}
+}
+
+func TestInvalidCookieTrackerStateIsBounded(t *testing.T) {
+	tracker := newInvalidCookieTracker()
+	for i := 0; i < maxInvalidCookieTrackerRecords; i++ {
+		lookup := sessionLookupResult{State: sessionLookupActive, Cookie: uint8(i >> 8)}
+		tracker.Note(uint8(i), lookup, true, 100, int64(1000000000), 10)
+	}
+	lookup := sessionLookupResult{State: sessionLookupActive, Cookie: 200}
+	tracker.Note(1, lookup, true, 100, int64(1000000000), 10)
+	if got := len(tracker.records); got != maxInvalidCookieTrackerRecords {
+		t.Fatalf("invalid-cookie state count = %d, want %d", got, maxInvalidCookieTrackerRecords)
+	}
+}

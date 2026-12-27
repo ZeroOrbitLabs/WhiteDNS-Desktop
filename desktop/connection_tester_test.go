@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"whitedns-desktop/internal/model"
@@ -50,5 +51,26 @@ func TestConnectionProfileTestSettingsKeepsSelectedEngine(t *testing.T) {
 	options := *got.CottenDNSOptions
 	if options["MIN_UPLOAD_MTU"] != 80 || options["MAX_DOWNLOAD_MTU"] != 900 {
 		t.Fatalf("trusted resolver MTUs were not applied to CottenDNS: %#v", options)
+	}
+}
+
+func TestConnectionTestLaunchConfigNeverCapturesSystemProxyOrTun(t *testing.T) {
+	for _, mode := range []string{"vpn", "tun", "proxy"} {
+		state := model.DefaultAppState()
+		state.TunnelMode = mode
+		state.ConnectionProfiles[0].Domain = "dns.example.org"
+		state.ConnectionProfiles[0].EncryptionKey = "test-key"
+		state.ResolverProfiles[0].ResolverText = "1.1.1.1"
+		settings := model.DefaultSettingsProfile()
+		cfg, err := buildConnectionTestLaunchConfig(state, settings, nil, false)
+		if err != nil {
+			t.Fatalf("mode %s: %v", mode, err)
+		}
+		if cfg.SetSystemProxy || cfg.TunEnabled || cfg.Settings.SingBoxSetSystemProxy {
+			t.Fatalf("mode %s: profile test would capture system proxy/TUN: %+v", mode, cfg)
+		}
+		if strings.Contains(cfg.CoreConfig, "whitedns-tun-in") {
+			t.Fatalf("mode %s: profile test core config contains a TUN inbound", mode)
+		}
 	}
 }

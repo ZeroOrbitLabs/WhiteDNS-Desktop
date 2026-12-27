@@ -7,13 +7,20 @@ import re
 parser = argparse.ArgumentParser()
 parser.add_argument('--version', default='')
 parser.add_argument('--ref', default='')
+parser.add_argument('--ref-type', default='')
 parser.add_argument('--debug-run', default='')
 parser.add_argument('--sha', default='')
 args = parser.parse_args()
 package = Path(__file__).resolve().parents[1] / 'frontend/package.json'
 version = args.version.strip()
-if not version and args.ref.startswith('desktop-v'):
-    version = args.ref.removeprefix('desktop-v')
+if args.ref.startswith('desktop-v') and args.ref_type in ('', 'tag'):
+    tag_version = args.ref.removeprefix('desktop-v')
+    if version and version != tag_version:
+        raise SystemExit(
+            f'Refusing to build version {version} on tag desktop-v{tag_version}: '
+            'release assets must match the tag they are published under'
+        )
+    version = tag_version
 if not version:
     version = json.loads(package.read_text())['version']
 if args.debug_run:

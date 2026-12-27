@@ -258,7 +258,7 @@ pkgver=$arch_version
 pkgrel=1
 pkgdesc='$description'
 arch=('$archlinux_arch')
-url='https://github.com/WhiteDNS/WhiteDNS-Desktop'
+url='https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop'
 license=('$license')
 depends=('ca-certificates' 'gtk3' 'webkit2gtk-4.1')
 package() { :; }
@@ -270,7 +270,7 @@ pkgbase = $package_name
 xdata = pkgtype=pkg
 pkgver = $arch_version-1
 pkgdesc = $description
-url = https://github.com/WhiteDNS/WhiteDNS-Desktop
+url = https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop
 builddate = $arch_build_date
 packager = $maintainer
 size = $arch_installed_size
@@ -316,8 +316,8 @@ fi
 
 if format_enabled appimage; then
   if [ "$arch" != "amd64" ]; then
-    printf 'Skipping AppImage package for unsupported architecture %s; amd64 is supported first.\n' "$arch" >&2
-    exit 0
+    printf 'AppImage packaging was requested but only amd64 is supported (got %s); remove appimage from LINUX_PACKAGE_FORMATS to skip it explicitly.\n' "$arch" >&2
+    exit 1
   fi
 
   if [ -z "$icon_source" ]; then
@@ -335,6 +335,18 @@ if format_enabled appimage; then
   mkdir -p "$appimage_bin_dir" "$appimage_output_dir"
   cp "$source_dir/$app_name" "$appimage_bin_dir/$package_name"
   chmod 755 "$appimage_bin_dir/$package_name"
+  # License notices must ship inside the AppImage, as in the deb/rpm/arch
+  # payloads; THIRD_PARTY_NOTICES.md promises them in release packages.
+  for notice in THIRD_PARTY_NOTICES.md licenses/WhiteDNS-LICENSE.txt licenses/Xray-LICENSE.txt licenses/Wails-LICENSE.txt licenses/Soar-LICENSE.txt licenses/Soar-WHITEDNS-CHANGES.md licenses/Soar-DATA-NOTICES.md licenses/MasterDNS-LICENSE.txt licenses/CottenDNS-LICENSE.txt licenses/CottenMax-Soar-LICENSE.txt licenses/CottenMax-QUIC-GO-LICENSE.txt licenses/CottenMax-QPACK-LICENSE.txt licenses/CottenMax-THIRD-PARTY-NOTICES.md licenses/CottenMax-CHANGES.txt licenses/CottenMax-DATA-NOTICES.md licenses/StormDNS-LICENSE.txt licenses/Go-LICENSE.txt licenses/crypto-LICENSE.txt licenses/sys-LICENSE.txt; do
+    if [ ! -s "$source_dir/$notice" ]; then
+      printf 'AppImage packaging requires %s in %s (run package-assets/stage-artifacts first)\n' "$notice" "$source_dir" >&2
+      exit 1
+    fi
+  done
+  appimage_doc_dir="$appimage_root/usr/share/doc/$package_name"
+  mkdir -p "$appimage_doc_dir"
+  cp "$source_dir/THIRD_PARTY_NOTICES.md" "$appimage_doc_dir/"
+  cp -R "$source_dir/licenses" "$appimage_doc_dir/"
   cp "$icon_source" "$appimage_icon"
 
   cat > "$appimage_root/AppRun" <<EOF

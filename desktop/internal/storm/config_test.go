@@ -208,10 +208,15 @@ func TestRenderMasterDNSClientTOMLOmitsStormDNSRuntimeKeys(t *testing.T) {
 		t.Fatalf("MasterDNS TOML should use resolver MTU parallelism for MTU_TEST_PARALLELISM:\n%s", toml)
 	}
 
+	if !strings.Contains(toml, "LOG_TO_FILE = false") || !strings.Contains(toml, `LOG_DIR = "logs"`) {
+		t.Fatalf("MasterDNS TOML should render the log-to-file toggle:\n%s", toml)
+	}
+	settings.LogToFile = true
+	if toml := RenderExportClientTOML(settings); !strings.Contains(toml, "LOG_TO_FILE = true") {
+		t.Fatalf("MasterDNS TOML should render LOG_TO_FILE = true:\n%s", toml)
+	}
 	for _, line := range []string{
 		`STARTUP_MODE =`,
-		`LOG_TO_FILE =`,
-		`LOG_DIR =`,
 		`LOG_SCAN_`,
 		`LOG_BASED_MTU_VERIFY =`,
 		`PING_WATCHDOG_TIMEOUT_SECONDS =`,
@@ -292,5 +297,76 @@ func TestSettingsImportWarningsUnsafeListenAndPath(t *testing.T) {
 	profile.MTUServersFileName = "mtu.txt"
 	if warnings := SettingsImportWarnings(profile); len(warnings) != 0 {
 		t.Fatalf("safe profile warned: %v", warnings)
+	}
+}
+
+func TestSettingsImportWarningsOpenDNSDefaultPasswordAndTLSSkip(t *testing.T) {
+	cases := []struct {
+		name    string
+		mutate  func(*model.SettingsProfile)
+		wantSub string // empty means no warning
+	}{
+		{"open DNS", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": true, "LOCAL_DNS_IP": "0.0.0.0"}
+			p.CottenDNSOptions = &options
+		}, "open DNS resolver"},
+		{"hostname DNS fails closed", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": true, "LOCAL_DNS_IP": "dns.example.org"}
+			p.CottenDNSOptions = &options
+		}, "open DNS resolver"},
+		{"loopback DNS", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": true, "LOCAL_DNS_IP": "127.0.0.1"}
+			p.CottenDNSOptions = &options
+		}, ""},
+		{"localhost DNS", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": true, "LOCAL_DNS_IP": "localhost"}
+			p.CottenDNSOptions = &options
+		}, ""},
+		{"absent DNS IP uses loopback default", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": true}
+			p.CottenDNSOptions = &options
+		}, ""},
+		{"DNS disabled", func(p *model.SettingsProfile) {
+			options := map[string]any{"LOCAL_DNS_ENABLED": false, "LOCAL_DNS_IP": "0.0.0.0"}
+			p.CottenDNSOptions = &options
+		}, ""},
+		{"default password", func(p *model.SettingsProfile) {
+			p.SOCKS5Authentication = true
+		}, "default password"},
+		{"default password via option", func(p *model.SettingsProfile) {
+			p.SOCKS5Authentication = true
+			p.SOCKSPassword = "changed"
+			options := map[string]any{"SOCKS5_PASS": "master_dns_vpn"}
+			p.CottenDNSOptions = &options
+		}, "default password"},
+		{"changed password", func(p *model.SettingsProfile) {
+			p.SOCKS5Authentication = true
+			p.SOCKSPassword = "changed"
+		}, ""},
+		{"TLS skip", func(p *model.SettingsProfile) {
+			options := map[string]any{"RESOLVER_TLS_INSECURE_SKIP_VERIFY": true}
+			p.CottenDNSOptions = &options
+		}, "TLS certificate verification"},
+		{"TLS verify on", func(p *model.SettingsProfile) {
+			options := map[string]any{"RESOLVER_TLS_INSECURE_SKIP_VERIFY": false}
+			p.CottenDNSOptions = &options
+		}, ""},
+	}
+	for _, tc := range cases {
+		profile := model.DefaultSettingsProfile()
+		profile.ListenIP = "127.0.0.1"
+		profile.StormDNSListenIP = "127.0.0.1"
+		profile.MTUServersFileName = "mtu.txt"
+		tc.mutate(&profile)
+		warnings := SettingsImportWarnings(profile)
+		if tc.wantSub == "" {
+			if len(warnings) != 0 {
+				t.Fatalf("%s: unexpected warnings %v", tc.name, warnings)
+			}
+			continue
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], tc.wantSub) {
+			t.Fatalf("%s: expected one %q warning, got %v", tc.name, tc.wantSub, warnings)
+		}
 	}
 }

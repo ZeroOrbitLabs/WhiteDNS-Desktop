@@ -9,6 +9,7 @@ release_ldflags="${RELEASE_LDFLAGS:--s -w}"
 helper_ldflags="${HELPER_GO_LDFLAGS:-$release_ldflags}"
 upx="${UPX:-0}"
 upx_flags="${UPX_FLAGS:---best --lzma}"
+xray_core_version="${XRAY_CORE_VERSION:-v26.3.27}"
 
 case "$target_arch" in
   amd64)
@@ -53,6 +54,7 @@ printf 'Building Fedora 44 WebKitGTK 4.1 RPM for %s\n' "$target_arch"
   -e HELPER_GO_LDFLAGS="$helper_ldflags" \
   -e UPX="$upx" \
   -e UPX_FLAGS="$upx_flags" \
+  -e XRAY_CORE_VERSION="$xray_core_version" \
   -e HOST_UID="$host_uid" \
   -e HOST_GID="$host_gid" \
   -w /workspace/desktop \
@@ -72,6 +74,7 @@ printf 'Building Fedora 44 WebKitGTK 4.1 RPM for %s\n' "$target_arch"
       nodejs \
       npm \
       pkgconf-pkg-config \
+      python3 \
       rpm-build \
       unzip \
       webkit2gtk4.1-devel \

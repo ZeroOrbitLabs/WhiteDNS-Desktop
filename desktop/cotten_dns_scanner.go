@@ -52,6 +52,11 @@ func (a *App) startCottenDNSScanner(connection model.ConnectionProfile, inputPat
 		cancel()
 		return a.GetScannerState(), fmt.Errorf("DNS scanner is already running")
 	}
+	if !a.scannerInputStillCurrentLocked(inputPath) {
+		a.scannerMu.Unlock()
+		cancel()
+		return a.GetScannerState(), fmt.Errorf("scanner input changed while starting; start the scan again")
+	}
 	a.scannerRunID++
 	runID := a.scannerRunID
 	a.scannerCancel = cancel

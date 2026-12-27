@@ -921,6 +921,9 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 	if profile.ImportType == model.ImportTypeMasterDNS {
 		profile.UploadDuplication = clamp(profile.UploadDuplication, 0, 10, defaults.UploadDuplication)
 		profile.DownloadDuplication = clamp(profile.DownloadDuplication, profile.UploadDuplication, 12, defaults.DownloadDuplication)
+		if profile.DownloadDuplication < profile.UploadDuplication {
+			profile.DownloadDuplication = profile.UploadDuplication
+		}
 	} else {
 		profile.UploadDuplication = clamp(profile.UploadDuplication, 1, 90, defaults.UploadDuplication)
 		profile.DownloadDuplication = clamp(profile.DownloadDuplication, 1, 90, defaults.DownloadDuplication)
@@ -949,6 +952,14 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 	profile.MinDownloadMTU = clamp(profile.MinDownloadMTU, 1, 8192, defaults.MinDownloadMTU)
 	profile.MaxUploadMTU = clamp(profile.MaxUploadMTU, profile.MinUploadMTU, 4096, defaults.MaxUploadMTU)
 	profile.MaxDownloadMTU = clamp(profile.MaxDownloadMTU, profile.MinDownloadMTU, 8192, defaults.MaxDownloadMTU)
+	// clamp's fallback can itself be below a large valid Min (e.g. Min 4000
+	// with the default Max 140); never leave Max < Min for the engine.
+	if profile.MaxUploadMTU < profile.MinUploadMTU {
+		profile.MaxUploadMTU = profile.MinUploadMTU
+	}
+	if profile.MaxDownloadMTU < profile.MinDownloadMTU {
+		profile.MaxDownloadMTU = profile.MinDownloadMTU
+	}
 	profile.MTUTestRetriesResolvers = clamp(profile.MTUTestRetriesResolvers, 1, 30, defaults.MTUTestRetriesResolvers)
 	profile.MTUTestParallelismResolvers = clamp(profile.MTUTestParallelismResolvers, 1, 1000, defaults.MTUTestParallelismResolvers)
 	missingStartupLoss := !profile.MTUStartupLossVerifyEnabled &&

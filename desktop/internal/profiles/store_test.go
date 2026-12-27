@@ -646,3 +646,23 @@ func TestRemoveManagedResolverFileOnlyInsideManagedDir(t *testing.T) {
 		t.Fatal("managed file not deleted")
 	}
 }
+
+func TestNormalizeSettingsProfileNeverLeavesMaxMTUBelowMin(t *testing.T) {
+	profile := model.DefaultSettingsProfile()
+	profile.MinUploadMTU = 4000
+	profile.MaxUploadMTU = 100
+	profile.MinDownloadMTU = 8000
+	profile.MaxDownloadMTU = 100
+	normalized := NormalizeSettingsProfile(profile)
+	if normalized.MaxUploadMTU < normalized.MinUploadMTU || normalized.MaxDownloadMTU < normalized.MinDownloadMTU {
+		t.Fatalf("Max MTU below Min after normalize: %+v", normalized)
+	}
+	profile = model.DefaultSettingsProfile()
+	profile.ImportType = model.ImportTypeMasterDNS
+	profile.UploadDuplication = 10
+	profile.DownloadDuplication = 1
+	normalized = NormalizeSettingsProfile(profile)
+	if normalized.DownloadDuplication < normalized.UploadDuplication {
+		t.Fatalf("DownloadDuplication below UploadDuplication after normalize: %+v", normalized)
+	}
+}

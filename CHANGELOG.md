@@ -2,6 +2,17 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.25 — 2026-12-27
+
+- Fresh independent debug of 1.4.24 (Claude Opus 5.6) found 0 critical, 2 high, 12 medium, 23 low; every finding was fixed and individually re-reviewed to GO by Opus 5.6.
+- High fixes: profile test no longer takes over the system proxy / TUN route in VPN/TUN mode; VPN (mixed) system-proxy mode no longer leaves a pre-existing SOCKS proxy active outside the tunnel (GNOME/macOS/Windows).
+- Desktop: backup-restore/scanner races, TUN elevation resume trust, proxy snapshot fail-closed, profile/settings locking while connected, import warnings (open DNS, default password, TLS skip-verify), deep-copy state returns, MTU clamp, SOCKS speed-test leak, LOG_TO_FILE rendering.
+- Engines: packed-control receive cap (512) + inner-type allowlist in all three engines; Cotten legacy downstream methods 1/2 now HMAC-authenticated like Master/Storm (legacy method wire format changes; default AEAD methods 3/4/5 unchanged — a legacy-method peer must update together); invalid-cookie tracker buckets guesses together so all 256 cookie values share one rate-limit bucket; ARQ sndNxt race, fractional-second ticker panic, >255-byte HTTP proxy host, WhitednsTC name panic.
+- Build/CI/docs: release dispatch on a tag cannot publish mismatched-version assets; version sources unified (package.json is the single source, consistency gate); 13-asset completeness check before attestation; package-mac honors requested platform; vendor pins hash-verified; Soar/MasterDNS package checks; NodeSource key fingerprint verified; no silent skips; XRAY_CORE_VERSION honored in Docker; DMG/zip consistency; AppImage license notices; download docs point at this fork's attested releases.
+- Known residuals (unchanged): CottenMax label session binding not enforced server-side (expiry + replay cap), Soar handshake transcript lacks zone (upstream protocol change), 8-bit session cookie width (authenticity does not depend on it under AEAD).
+
+Contributors: Muse (implementation), Claude Opus 5.6 (per-bug review, all GO).
+
 ## desktop-v1.4.24 — 2026-12-26
 
 - Release assets now carry GitHub artifact attestation (build provenance, Sigstore) created in the publish job with least-privilege permissions; verify with `gh attestation verify` (see README "Verifying a download"). Attestation proves publisher/build origin; it is not Apple notarization or Windows code signing, and older releases do not verify.
@@ -17,6 +28,24 @@ Contributors: Muse (implementation), Claude Opus 5.6 + Claude Sonnet 5.6 (review
 - Known residuals: 8-bit session cookie width (needs separate protocol negotiation; authenticity no longer depends on it under AEAD), Soar zone-in-transcript (upstream protocol break), CottenMax label session binding not enforced server-side (mitigated by expiry+replay cap), Soar SOCKS unauthenticated but forced to loopback with an explicit warning, and a small ACK residual in the RTO window after a failed dequeue (open in 1.4.23, fixed in 1.4.24).
 
 Contributors: Muse (implementation), Claude (review).
+
+## desktop-v1.4.22 — 2026-12-19
+
+- Soar display fix and new shield logo across the app icons; BUGFIXED.md published; untested scan-capacity claims removed from the docs and the upstream-to-fork diff published. Linux AppImage packaging now uses a 512px app icon.
+
+Contributors: Muse (implementation), Claude (review).
+
+## desktop-v1.4.21 — 2026-12-19
+
+- Soar startup unstarved: carrier switch and TCP-only fallback so session establishment no longer stalls behind an unresponsive carrier.
+
+Contributors: Muse (implementation), Claude (review).
+
+## desktop-v1.4.20 — 2026-12-19
+
+- Soar: configured validated resolvers are tried first (before bundled seeds and system DNS) during session establishment, with visible `SOAR_DIAG` startup diagnostics (zone/counts, established/verified/suspended/inflight, failure summary) instead of a silent stall.
+
+Contributors: Muse (implementation).
 
 ## desktop-v1.4.19 — 2026-12-19
 

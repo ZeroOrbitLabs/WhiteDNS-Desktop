@@ -225,9 +225,24 @@ func testQUIC(ctx context.Context, req ScanRequest, timeout time.Duration) QUICR
 
 func testDNS(ctx context.Context, req ScanRequest, timeout time.Duration) DNSResult {
 	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{RecursionDesired: true})
-	_ = builder.StartQuestions()
-	_ = builder.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(req.DNSQuestion), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
-	packet, _ := builder.Finish()
+	if err := builder.StartQuestions(); err != nil {
+		return DNSResult{Attempts: []AttemptMetric{}, ErrorCategory: classifyErr(err)}
+	}
+	question := req.DNSQuestion
+	if question != "" && !strings.HasSuffix(question, ".") {
+		question += "."
+	}
+	name, err := dnsmessage.NewName(question)
+	if err != nil {
+		return DNSResult{Attempts: []AttemptMetric{}, ErrorCategory: classifyErr(err)}
+	}
+	if err := builder.Question(dnsmessage.Question{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}); err != nil {
+		return DNSResult{Attempts: []AttemptMetric{}, ErrorCategory: classifyErr(err)}
+	}
+	packet, err := builder.Finish()
+	if err != nil {
+		return DNSResult{Attempts: []AttemptMetric{}, ErrorCategory: classifyErr(err)}
+	}
 	res := DNSResult{}
 	for _, network := range []string{"udp", "tcp"} {
 		if ctx.Err() != nil {

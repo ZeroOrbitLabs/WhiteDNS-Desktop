@@ -95,7 +95,7 @@ func acceptTunElevation(parentPID int, readyFile string) error {
 	if !strings.EqualFold(filepath.Clean(windows.UTF16ToString(buffer[:size])), filepath.Clean(executable)) {
 		return errors.New("administrator request did not come from this WhiteDNS executable")
 	}
-	if err := os.WriteFile(readyFile, []byte("ready"), 0600); err != nil {
+	if err := writeTunReadyFile(readyFile); err != nil {
 		return err
 	}
 	// Wait for the old instance to finish scanner/runtime cleanup before the

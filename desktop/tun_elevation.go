@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -101,35 +102,80 @@ func (a *App) relaunchTun(ctx context.Context, settings *model.SettingsProfile, 
 	return launch(ctx, file)
 }
 
-func readTunResume(file string, now time.Time) (*tunResumeRequest, error) {
-	if !filepath.IsAbs(file) || filepath.Base(filepath.Dir(file)) != "WhiteDNS Desktop" {
-		return nil, errors.New("invalid administrator resume location")
+// tunResumeConfigDir is the only directory an elevated resume request may
+// come from: this user's real app config directory. A same-named folder
+// anywhere else (Downloads, a shared drive, ...) is not trusted. Tests
+// override it to point at their temporary config directory.
+var tunResumeConfigDir = appConfigDir
+
+// readTunResume validates the request and returns it with the canonical
+// request path rebuilt from the trusted config directory, so later
+// operations never follow a caller-supplied alias (junction/symlink) that
+// could be retargeted after the check.
+func readTunResume(file string, now time.Time) (*tunResumeRequest, string, error) {
+	expectedDir, err := tunResumeConfigDir()
+	if err != nil || !filepath.IsAbs(file) || !sameTunResumeDir(filepath.Dir(file), expectedDir) {
+		return nil, "", errors.New("invalid administrator resume location")
 	}
 	name := filepath.Base(file)
 	if !strings.HasPrefix(name, "tun-resume-") || !strings.HasSuffix(name, ".json") {
-		return nil, errors.New("invalid administrator request")
+		return nil, "", errors.New("invalid administrator request")
 	}
 	nonce := strings.TrimSuffix(strings.TrimPrefix(name, "tun-resume-"), ".json")
 	if decoded, e := hex.DecodeString(nonce); e != nil || len(decoded) != 16 {
-		return nil, errors.New("invalid administrator request")
+		return nil, "", errors.New("invalid administrator request")
 	}
+	file = filepath.Join(expectedDir, name)
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return nil, errors.New("administrator request is missing or invalid")
+		return nil, "", errors.New("administrator request is missing or invalid")
 	}
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		// The path was swapped (e.g. for a symlink) between Lstat and Open.
+		return nil, "", errors.New("administrator request is missing or invalid")
+	}
 	var req tunResumeRequest
 	if err := json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&req); err != nil {
-		return nil, errors.New("invalid administrator request contents")
+		return nil, "", errors.New("invalid administrator request contents")
 	}
 	if req.ParentPID <= 0 || now.Sub(req.CreatedAt) > 2*time.Minute || req.CreatedAt.After(now.Add(5*time.Second)) {
-		return nil, errors.New("administrator request expired")
+		return nil, "", errors.New("administrator request expired")
 	}
-	return &req, nil
+	return &req, filepath.Join(expectedDir, name), nil
+}
+
+func sameTunResumeDir(dir, expected string) bool {
+	dir = filepath.Clean(dir)
+	expected = filepath.Clean(expected)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(expected); err == nil {
+		expected = resolved
+	}
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(dir, expected)
+	}
+	return dir == expected
+}
+
+// writeTunReadyFile creates the ready marker without following a
+// pre-planted symlink/junction: O_EXCL fails if anything already exists at
+// the path, so an elevated process never truncates an attacker's target.
+func writeTunReadyFile(readyFile string) error {
+	ready, err := os.OpenFile(readyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := ready.Write([]byte("ready"))
+	closeErr := ready.Close()
+	return errors.Join(writeErr, closeErr)
 }
 
 func prepareTunResume(args []string) (*tunResumeRequest, string, error) {
@@ -140,7 +186,7 @@ func prepareTunResume(args []string) (*tunResumeRequest, string, error) {
 		return nil, "", errors.New("invalid TUN resume arguments")
 	}
 	file := filepath.Clean(args[1])
-	req, err := readTunResume(file, time.Now())
+	req, file, err := readTunResume(file, time.Now())
 	if err != nil {
 		return nil, "", err
 	}

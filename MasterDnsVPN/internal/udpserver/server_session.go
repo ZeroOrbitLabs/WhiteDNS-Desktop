@@ -50,7 +50,6 @@ func (s *Server) validatePostSessionPacket(questionPacket []byte, requestName st
 		vpnPacket.SessionID,
 		validation.Lookup,
 		validation.Known,
-		vpnPacket.SessionCookie,
 		now.UnixNano(),
 		s.invalidCookieWindowNanos,
 		s.invalidCookieThreshold,

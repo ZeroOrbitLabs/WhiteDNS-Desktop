@@ -8,6 +8,11 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.25
+
+- **Two VPN-mode leaks fixed**: testing a profile no longer hijacks the system proxy/TUN route, and VPN mode no longer leaves your previous SOCKS proxy active outside the tunnel.
+- **Every finding of a fresh 1.4.24 debug fixed** (0 critical, 2 high, 12 medium, 23 low), each fix individually reviewed to GO by Claude Opus 5.6: desktop races/locking/import warnings, engine packed-control caps, Cotten legacy downstream authentication (legacy methods 1/2 wire format changes; default AEAD unchanged), cookie-guess rate limiting, and build/CI gates (version consistency, 13-asset completeness, vendor-pin verification).
+
 ## What's new in desktop-v1.4.24
 
 - **Release provenance attestation**: release assets carry GitHub artifact attestation; verify a download with `gh attestation verify` (see "Verifying a download" below).
@@ -51,7 +56,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list of changes and bug fixes.
 
 ## Download and subscriptions
 
-Download the official [latest desktop release](https://github.com/WhiteDNS/WhiteDNS-Desktop/releases/latest).
+Download the official [latest desktop release](https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases/latest).
 Use the Windows x64 ZIP on ordinary Intel/AMD PCs; Windows ARM64 is for Windows on ARM.
 macOS ships as a single universal DMG for Apple Silicon and Intel; Linux packages are available for Intel/AMD and ARM64.
 
@@ -62,8 +67,8 @@ workflow, which publishes a Sigstore build-provenance attestation for every
 release file (including `SHA256SUMS.txt`). Attestations exist only for
 assets published under
 [`ZeroOrbitLabs/WhiteDNS-Desktop`](https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases);
-assets downloaded from the older `WhiteDNS/WhiteDNS-Desktop` link above
-predate attestations and will not pass verification. With the
+assets from the older `WhiteDNS/WhiteDNS-Desktop` releases predate
+attestations and will not pass verification; avoid other mirrors. With the
 [GitHub CLI](https://cli.github.com/) installed and signed in
 (`gh auth login`; online verification needs it even for public
 repositories), verify a downloaded file before running it — replace the
@@ -79,7 +84,7 @@ A successful verification proves the file's digest was attested by that
 workflow in that repository; a failure means the file was not produced by
 the official release workflow — do not run it. You can also check integrity
 against the checksum file (`sha256sum -c --ignore-missing SHA256SUMS.txt`,
-or `shasum -a 256 -c SHA256SUMS.txt` on macOS), but checksums alone do not
+or `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS), but checksums alone do not
 prove who published a file. Attestation is not Apple notarization or
 Windows code signing, so operating-system unsigned-app warnings can still
 appear. Releases published before attestations were added have only

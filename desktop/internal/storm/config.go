@@ -426,6 +426,8 @@ func renderMasterDNSClientTOML(connection model.ConnectionProfile, settings mode
 	linef("ARQ_TERMINAL_ACK_WAIT_TIMEOUT_SECONDS = 90.0")
 	linef("STATS_REPORT_INTERVAL_SECONDS = 1.0")
 	linef("LOG_LEVEL = \"%s\"", escape(settings.LogLevel))
+	linef("LOG_TO_FILE = %t", settings.LogToFile)
+	linef("LOG_DIR = \"logs\"")
 	return strings.TrimRight(b.String(), "\n")
 }
 

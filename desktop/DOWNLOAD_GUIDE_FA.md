@@ -1,6 +1,9 @@
 # راهنمای سریع انتخاب نسخه WhiteDNS Desktop
 
 اگر نمی‌دانید کدام فایل را باید دانلود کنید، از این راهنما استفاده کنید.
+همه فایل‌ها را فقط از صفحه Release رسمی دانلود کنید:
+<https://github.com/ZeroOrbitLabs/WhiteDNS-Desktop/releases/latest>
+در نام فایل‌ها `<version>` یعنی شماره نسخه همان Release (مثلاً `1.4.25`).
 
 ## ویندوز
 
@@ -8,103 +11,71 @@
 
 اگر کامپیوتر یا لپ‌تاپ شما ویندوز ۱۰ یا ۱۱ معمولی دارد و پردازنده آن Intel یا AMD است، این فایل را دانلود کنید:
 
-`WhiteDNS-Desktop-1.2.1-windows-x64.zip`
-
-این گزینه برای بیشتر سیستم‌های ویندوزی درست است.
+`WhiteDNS-Desktop-<version>-windows-x64.zip`
 
 ### ویندوز روی ARM
 
 فقط اگر دستگاه شما Windows on ARM است، مثل بعضی مدل‌های Snapdragon یا Surface Pro X، این فایل را دانلود کنید:
 
-`WhiteDNS-Desktop-1.2.1-windows-arm64-windows-on-arm.zip`
+`WhiteDNS-Desktop-<version>-windows-arm64-windows-on-arm.zip`
 
-اگر این نسخه را روی ویندوز معمولی Intel یا AMD اجرا کنید، احتمالاً پیام `This app can't run on your PC` می‌بینید.
+اگر این نسخه را روی ویندوز معمولی Intel یا AMD اجرا کنید، پیام `This app can't run on your PC` می‌بینید.
 
 ## macOS
 
-### مک‌های جدید Apple Silicon
+برای همه مک‌ها — Apple Silicon (M1 تا M4 و جدیدتر) و Intel — یک نسخه واحد وجود دارد:
 
-اگر مک شما M1، M2، M3، M4 یا مدل‌های جدیدتر Apple Silicon است، این فایل را دانلود کنید:
+`WhiteDNS-Desktop-<version>-macos-universal.dmg`
 
-`WhiteDNS-Desktop-1.2.1-macos-arm64.zip`
-
-### مک‌های Intel
-
-اگر مک شما قدیمی‌تر و Intel است، این فایل را دانلود کنید:
-
-`WhiteDNS-Desktop-1.2.1-macos-amd64.zip`
-
-حتماً فایل ZIP را از بخش Release دانلود کنید. پوشه خام `.app` را از Artifacts گیت‌هاب دانلود نکنید، چون ممکن است برنامه با پیام `The application can't be opened` باز نشود.
+فایل ZIP هم‌نام (`macos-universal.zip`) هم همان برنامه است. حتماً فایل را از بخش Release دانلود کنید؛ پوشه خام `.app` را از Artifacts گیت‌هاب دانلود نکنید، چون ممکن است برنامه با پیام `The application can't be opened` باز نشود. برنامه امضای Apple (notarization) ندارد، پس هشدار «برنامه ناشناس» macOS طبیعی است.
 
 ## Linux
 
+همه نسخه‌های لینوکس به GTK 3 و WebKitGTK 4.1 از خود توزیع نیاز دارند؛ نسخه جداگانه‌ای با پسوند `webkit41` وجود ندارد.
+
 ### ساده‌ترین گزینه برای Linux روی Intel/AMD
 
-اگر می‌خواهید درگیر نصب بسته DEB یا RPM و مشکل دیپندنسی نشوید، ابتدا AppImage را امتحان کنید:
+`WhiteDNS-Desktop-<version>-linux-amd64.AppImage`
 
-`WhiteDNS-Desktop-1.2.1-linux-amd64-webkit41.AppImage`
-
-بعد از دانلود، فایل را executable کنید و اجرا کنید. AppImage هنوز به اجزای پایه سیستم مثل kernel/glibc و در بعضی سیستم‌ها FUSE یا حالت extract نیاز دارد، اما به نصب بسته RPM یا DEB برنامه نیاز ندارد.
+بعد از دانلود، فایل را executable کنید و اجرا کنید. AppImage به اجزای پایه سیستم مثل kernel/glibc و در بعضی سیستم‌ها FUSE یا حالت extract نیاز دارد، اما به نصب بسته DEB یا RPM برنامه نیاز ندارد. برای ARM64 فایل AppImage منتشر نمی‌شود.
 
 ### Debian و Ubuntu
 
-اگر توزیع شما Debian یا Ubuntu است و کامپیوتر شما پردازنده Intel یا AMD دارد، فایل DEB را دانلود کنید:
-
-`WhiteDNS-Desktop-1.2.1-linux-amd64.deb`
-
-اگر Ubuntu 24.04 یا توزیع جدیدتری دارید که WebKitGTK 4.1 استفاده می‌کند، این فایل مناسب‌تر است:
-
-`WhiteDNS-Desktop-1.2.1-linux-amd64-webkit41.deb`
-
-برای دستگاه‌های ARM64 از این فایل استفاده کنید:
-
-`WhiteDNS-Desktop-1.2.1-linux-arm64.deb`
+- Intel/AMD: ‏`WhiteDNS-Desktop-<version>-linux-amd64.deb`
+- ARM64: ‏`WhiteDNS-Desktop-<version>-linux-arm64.deb`
 
 ### Fedora، RHEL، Rocky و توزیع‌های RPM
 
-اگر توزیع شما از بسته‌های RPM استفاده می‌کند، نسخه RPM را دانلود کنید:
+- Intel/AMD: ‏`WhiteDNS-Desktop-<version>-linux-amd64.rpm`
+- ARM64: ‏`WhiteDNS-Desktop-<version>-linux-arm64.rpm`
 
-`WhiteDNS-Desktop-1.2.1-linux-amd64.rpm`
+### Arch Linux
 
-برای توزیع‌های جدیدتر که WebKitGTK 4.1 دارند، این نسخه انتخاب بهتر است:
-
-`WhiteDNS-Desktop-1.2.1-linux-amd64-webkit41.rpm`
-
-برای دستگاه‌های ARM64:
-
-`WhiteDNS-Desktop-1.2.1-linux-arm64.rpm`
+- Intel/AMD: ‏`whitedns-desktop-<version>-1-x86_64.pkg.tar.zst`
 
 ### بسته عمومی Linux
 
-اگر بسته DEB یا RPM برای توزیع شما مناسب نیست، از فایل `tar.gz` استفاده کنید.
+- Intel/AMD: ‏`WhiteDNS-Desktop-<version>-linux-amd64.tar.gz`
+- ARM64: ‏`WhiteDNS-Desktop-<version>-linux-arm64.tar.gz`
 
-`WhiteDNS-Desktop-1.2.1-linux-amd64.tar.gz`
+## راستی‌آزمایی دانلود
 
-برای Linux amd64 با WebKitGTK 4.1:
+همراه هر Release فایل `SHA256SUMS.txt` هست. برای چک کردن سالم بودن فایل دانلودشده، در همان پوشه اجرا کنید:
 
-`WhiteDNS-Desktop-1.2.1-linux-amd64-webkit41.tar.gz`
+```sh
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
 
-یا برای ARM64:
+(در macOS: ‏`shasum -a 256 -c --ignore-missing SHA256SUMS.txt`)
 
-`WhiteDNS-Desktop-1.2.1-linux-arm64.tar.gz`
+برای اطمینان از اینکه فایل واقعاً از ورک‌فلوی رسمی ریلیز آمده، attestation آن را هم می‌توانید چک کنید؛ دستور کامل در بخش «Verifying a download» در README اصلی هست.
 
 ## انتخاب سریع
 
-- ویندوز معمولی Intel/AMD: `windows-x64`
-- Windows on ARM: `windows-arm64-windows-on-arm`
-- مک M1/M2/M3/M4 و جدیدتر: `macos-arm64`
-- مک Intel: `macos-amd64`
-- لینوکس Intel/AMD با کمترین دردسر نصب: `linux-amd64-webkit41.AppImage`
-- لینوکس Debian/Ubuntu روی Intel/AMD: `linux-amd64.deb`
-- لینوکس Ubuntu 24.04+ روی Intel/AMD: `linux-amd64-webkit41.deb`
-- لینوکس Debian/Ubuntu روی ARM64: `linux-arm64.deb`
-- توزیع‌های RPM روی Intel/AMD: `linux-amd64.rpm`
-- توزیع‌های RPM جدیدتر روی Intel/AMD: `linux-amd64-webkit41.rpm`
-- توزیع‌های RPM روی ARM64: `linux-arm64.rpm`
-
-اگر هنوز مطمئن نیستید، معمولاً این انتخاب‌ها درست هستند:
-
-- برای ویندوز: `windows-x64`
-- برای مک‌های جدید: `macos-arm64`
-- برای مک‌های قدیمی Intel: `macos-amd64`
-- برای لینوکس روی کامپیوتر معمولی Intel/AMD: `linux-amd64-webkit41.AppImage`
+- ویندوز معمولی Intel/AMD: ‏`windows-x64.zip`
+- Windows on ARM: ‏`windows-arm64-windows-on-arm.zip`
+- همه مک‌ها: ‏`macos-universal.dmg`
+- لینوکس Intel/AMD با کمترین دردسر نصب: ‏`linux-amd64.AppImage`
+- لینوکس Debian/Ubuntu: ‏`linux-amd64.deb` یا `linux-arm64.deb`
+- توزیع‌های RPM: ‏`linux-amd64.rpm` یا `linux-arm64.rpm`
+- Arch Linux: ‏`whitedns-desktop-<version>-1-x86_64.pkg.tar.zst`

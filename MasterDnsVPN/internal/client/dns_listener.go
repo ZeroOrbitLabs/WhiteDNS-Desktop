@@ -217,9 +217,13 @@ func (c *Client) runLocalDNSCacheFlushLoop(ctx context.Context) {
 		return
 	}
 
+	defer c.flushLocalDNSCache()
+	if c.localDNSCacheFlushTick <= 0 {
+		<-ctx.Done()
+		return
+	}
 	ticker := time.NewTicker(c.localDNSCacheFlushTick)
 	defer ticker.Stop()
-	defer c.flushLocalDNSCache()
 
 	for {
 		select {

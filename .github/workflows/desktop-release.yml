@@ -66,6 +66,13 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Verify vendor pins and version consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 desktop/scripts/verify-vendor-pins.py
+          python3 desktop/scripts/check-version-consistency.py --ref "$GITHUB_REF_NAME" --ref-type "$GITHUB_REF_TYPE"
+
       - name: Resolve desktop version
         id: desktop-version
         shell: bash
@@ -73,7 +80,7 @@ jobs:
           INPUT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
         run: |
           set -euo pipefail
-          version="$(python3 desktop/scripts/app-version.py --version "$INPUT_VERSION" --ref "$GITHUB_REF_NAME")"
+          version="$(python3 desktop/scripts/app-version.py --version "$INPUT_VERSION" --ref "$GITHUB_REF_NAME" --ref-type "$GITHUB_REF_TYPE")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "VITE_APP_VERSION=$version" >> "$GITHUB_ENV"
@@ -159,6 +166,17 @@ jobs:
             python3 desktop/scripts/verify-cottendns-package.py darwin arm64
           else
             python3 desktop/scripts/verify-cottendns-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
+          fi
+
+      - name: Verify embedded MasterDNS engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" = "universal" ]; then
+            python3 desktop/scripts/verify-masterdns-package.py darwin amd64
+            python3 desktop/scripts/verify-masterdns-package.py darwin arm64
+          else
+            python3 desktop/scripts/verify-masterdns-package.py "${{ matrix.kind == 'macos' && 'darwin' || matrix.kind }}" "${{ matrix.arch }}"
           fi
 
       - name: Archive package
@@ -288,6 +306,11 @@ jobs:
     # the job failed in seconds without ever picking up a runner.
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
       - name: Download packages
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
@@ -307,6 +330,11 @@ jobs:
       - name: Generate package checksums
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt
+
+      # Fail before attestation if the set is incomplete, has extras, or any
+      # asset name does not carry the tag version (13 files expected).
+      - name: Verify complete release asset set
+        run: python3 desktop/scripts/verify-release-assets.py release-assets "${GITHUB_REF_NAME#desktop-v}"
 
       # Attest every file that will be attached to the release, including
       # SHA256SUMS.txt itself, so users can verify publisher + build origin

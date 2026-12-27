@@ -322,7 +322,7 @@ func (a *App) ImportConnectionProfiles(rawText string, importType string) (model
 	next, err := a.saveLocked()
 	if err != nil {
 		a.state = previous
-		return model.ConnectionImportResult{State: previous}, err
+		return model.ConnectionImportResult{State: model.CloneAppState(a.state)}, err
 	}
 	return model.ConnectionImportResult{State: next, Imported: added, Skipped: skipped}, nil
 }
@@ -361,7 +361,7 @@ func (a *App) CreateResolverProfileFromValidatorResults(request model.ValidatorR
 		a.applyResolverToSelectedConnectionLocked(profile.ID)
 	}
 	next, err := a.saveLocked()
-	return model.ResolverImportResult{State: next, Profile: profile, Imported: imported, Skipped: skipped}, err
+	return model.ResolverImportResult{State: next, Profile: cloneResolverProfile(profile), Imported: imported, Skipped: skipped}, err
 }
 
 func validatorResolverEntry(result model.ValidatorResolverProfileInput) string {
@@ -563,7 +563,7 @@ func (a *App) importResolverProfileFilePath(path string) (model.ResolverImportRe
 	next, err := a.saveLocked()
 	return model.ResolverImportResult{
 		State:    next,
-		Profile:  profile,
+		Profile:  cloneResolverProfile(profile),
 		Imported: profile.ResolverCount,
 		Skipped:  profile.ResolverInvalidCount,
 	}, err
@@ -639,6 +639,13 @@ func (a *App) SaveSettingsProfile(profile model.SettingsProfile) (model.AppState
 	if profile.ID == model.DefaultSettingsProfileID {
 		return model.CloneAppState(a.state), fmt.Errorf("default settings profile cannot be edited; use the Master preset or create a new profile")
 	}
+	if a.connectionSelectionLockedLocked() && profile.ID == a.state.SelectedSettingsProfileID {
+		for _, existing := range a.state.SettingsProfiles {
+			if existing.ID == profile.ID && model.NormalizeImportType(existing.ImportType) != model.NormalizeImportType(profile.ImportType) {
+				return model.CloneAppState(a.state), fmt.Errorf("settings profile engine cannot be changed while connected")
+			}
+		}
+	}
 	found := false
 	for idx := range a.state.SettingsProfiles {
 		if a.state.SettingsProfiles[idx].ID == profile.ID {
@@ -650,8 +657,10 @@ func (a *App) SaveSettingsProfile(profile model.SettingsProfile) (model.AppState
 	if !found {
 		a.state.SettingsProfiles = append(a.state.SettingsProfiles, profile)
 	}
-	a.state.SelectedSettingsProfileID = profile.ID
-	a.setSelectedConnectionEngineLocked(profile.ImportType)
+	if !a.connectionSelectionLockedLocked() {
+		a.state.SelectedSettingsProfileID = profile.ID
+		a.setSelectedConnectionEngineLocked(profile.ImportType)
+	}
 	return a.saveLocked()
 }
 
@@ -664,7 +673,7 @@ func (a *App) ImportSettingsProfileToml(rawText, suggestedName string, importTyp
 		return model.CloneAppState(a.state), err
 	}
 	if warnings := storm.SettingsImportWarnings(profile); len(warnings) > 0 && !confirmUnsafe {
-		return model.CloneAppState(a.state), fmt.Errorf("UNSAFE_IMPORT_CONFIRMATION_REQUIRED: %s Confirm explicitly to import anyway, or change LISTEN_IP to 127.0.0.1 (the safe default) and remove outside file paths.", strings.Join(warnings, " "))
+		return model.CloneAppState(a.state), fmt.Errorf("UNSAFE_IMPORT_CONFIRMATION_REQUIRED: %s Confirm explicitly to import anyway, or correct the settings listed above.", strings.Join(warnings, " "))
 	}
 
 	existingIDs := make(map[string]struct{}, len(a.state.SettingsProfiles)+1)
@@ -673,8 +682,10 @@ func (a *App) ImportSettingsProfileToml(rawText, suggestedName string, importTyp
 	}
 	profile.ID = uniqueImportedSettingsID(existingIDs, time.Now().UnixNano())
 	a.state.SettingsProfiles = append(a.state.SettingsProfiles, profile)
-	a.state.SelectedSettingsProfileID = profile.ID
-	a.setSelectedConnectionEngineLocked(profile.ImportType)
+	if !a.connectionSelectionLockedLocked() {
+		a.state.SelectedSettingsProfileID = profile.ID
+		a.setSelectedConnectionEngineLocked(profile.ImportType)
+	}
 	return a.saveLocked()
 }
 
@@ -683,6 +694,9 @@ func (a *App) DeleteSettingsProfile(id string) (model.AppState, error) {
 	defer a.mu.Unlock()
 	if id == model.DefaultSettingsProfileID || id == model.MasterDNSSettingsProfileID || id == model.DefaultCottenDNSSettingsID || id == model.DefaultSoarSettingsID {
 		return model.CloneAppState(a.state), fmt.Errorf("built-in setting profile cannot be deleted")
+	}
+	if a.connectionSelectionLockedLocked() && id == a.state.SelectedSettingsProfileID {
+		return model.CloneAppState(a.state), fmt.Errorf("active settings profile cannot be deleted while connected")
 	}
 	a.state.SettingsProfiles = slices.DeleteFunc(a.state.SettingsProfiles, func(profile model.SettingsProfile) bool {
 		return profile.ID == id
@@ -890,7 +904,7 @@ func (a *App) startConnectionWithSettingsOptions(ctx context.Context, overrideSe
 		a.state.Runtime.AutoProfileName = ""
 		a.state.Runtime.Progress = model.ConnectionProgress{Phase: "failed"}
 		a.state.Runtime.TrafficMonitorMessage = ""
-		next := a.state
+		next := model.CloneAppState(a.state)
 		a.mu.Unlock()
 		a.emit("runtime:error", message)
 		a.emit("runtime:state", next.Runtime)
@@ -916,7 +930,7 @@ func (a *App) startConnectionWithSettingsOptions(ctx context.Context, overrideSe
 	state.Runtime.Logs = []string{"Starting " + engineName}
 	state.Runtime.MasterDNSLogs = appendRuntimeLog([]string{"Starting " + engineName}, state.Runtime.MasterDNSLogs...)
 	a.state = state
-	next := a.state
+	next := model.CloneAppState(a.state)
 	a.mu.Unlock()
 
 	a.clearProxyCountryCache()
@@ -959,8 +973,8 @@ func (a *App) ClearRuntimeLogsForType(runtimeType string) model.AppState {
 		a.state.Runtime.Logs = []string{}
 		a.state.Runtime.MasterDNSLogs = []string{}
 	}
-	runtimeState := a.state.Runtime
-	next := a.state
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
+	next := model.CloneAppState(a.state)
 	a.mu.Unlock()
 	a.emit("runtime:state", runtimeState)
 	return next
@@ -969,7 +983,7 @@ func (a *App) ClearRuntimeLogsForType(runtimeType string) model.AppState {
 func (a *App) SetResolverMTUScanPaused(paused bool) (model.AppState, error) {
 	a.mu.Lock()
 	if a.state.Runtime.Status != model.RuntimeConnected {
-		next := a.state
+		next := model.CloneAppState(a.state)
 		a.mu.Unlock()
 		return next, fmt.Errorf("resolver MTU scanning can only be changed while connected")
 	}
@@ -981,8 +995,8 @@ func (a *App) SetResolverMTUScanPaused(paused bool) (model.AppState, error) {
 
 	a.mu.Lock()
 	a.state.Runtime.ResolverMTUScanPaused = paused
-	runtimeState := a.state.Runtime
-	next := a.state
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
+	next := model.CloneAppState(a.state)
 	a.mu.Unlock()
 	a.emit("runtime:state", runtimeState)
 	return next, nil
@@ -990,7 +1004,7 @@ func (a *App) SetResolverMTUScanPaused(paused bool) (model.AppState, error) {
 
 func (a *App) ExportClientToml() (string, error) {
 	a.mu.Lock()
-	state := a.state
+	state := model.CloneAppState(a.state)
 	a.mu.Unlock()
 	settings, ok := storm.SelectedSettings(state)
 	if !ok {
@@ -1019,7 +1033,7 @@ func (a *App) ExportSettingsProfileToml(profile model.SettingsProfile) (string, 
 
 func (a *App) ExportBackup() (string, error) {
 	a.mu.Lock()
-	state := a.state
+	state := model.CloneAppState(a.state)
 	a.mu.Unlock()
 	return a.store.ExportBackup(state)
 }
@@ -1157,6 +1171,13 @@ func reorderProfiles[T any](profiles []T, ids []string, profileID func(T) string
 	return reordered, nil
 }
 
+// cloneResolverProfile detaches the preview slice so a profile returned
+// beside a cloned AppState cannot alias live state.
+func cloneResolverProfile(profile model.ResolverProfile) model.ResolverProfile {
+	profile.ResolverPreview = slices.Clone(profile.ResolverPreview)
+	return profile
+}
+
 func (a *App) saveLocked() (model.AppState, error) {
 	a.state = profiles.NormalizeStatePreservingRuntime(a.state)
 	next, err := a.store.SaveState(a.state)
@@ -1216,7 +1237,7 @@ func (a *App) handleRuntimeState(status, message string) {
 		a.state.Runtime.Stats = model.TrafficStats{}
 		a.state.Runtime.TrafficMonitorMessage = ""
 	}
-	runtimeState := a.state.Runtime
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 	a.mu.Unlock()
 	if clearProxyCountryCache {
 		a.clearProxyCountryCache()
@@ -1236,7 +1257,7 @@ func (a *App) handleProgress(progress model.ConnectionProgress) {
 		return
 	}
 	a.state.Runtime.Progress = progress
-	runtimeState := a.state.Runtime
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 	a.mu.Unlock()
 	a.emit("runtime:progress", progress)
 	a.emit("runtime:state", runtimeState)
@@ -1249,9 +1270,9 @@ func (a *App) handleResolverState(state model.ResolverRuntimeState) {
 		return
 	}
 	a.state.Runtime.ResolverState = state
-	runtimeState := a.state.Runtime
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 	a.mu.Unlock()
-	a.emit("runtime:resolvers", state)
+	a.emit("runtime:resolvers", runtimeState.ResolverState)
 	a.emit("runtime:state", runtimeState)
 }
 
@@ -1262,7 +1283,7 @@ func (a *App) handleStats(stats model.TrafficStats) {
 		return
 	}
 	a.state.Runtime.Stats = stats
-	runtimeState := a.state.Runtime
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 	a.mu.Unlock()
 	a.emit("runtime:stats", stats)
 	a.emit("runtime:state", runtimeState)
@@ -1280,7 +1301,7 @@ func (a *App) handleTrafficMonitorStatus(message string) {
 		return
 	}
 	a.state.Runtime.TrafficMonitorMessage = message
-	runtimeState := a.state.Runtime
+	runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 	a.mu.Unlock()
 	a.emit("runtime:state", runtimeState)
 }
@@ -1321,7 +1342,7 @@ func (a *App) handleRuntimeError(message string) {
 		a.mu.Lock()
 		if a.state.Runtime.Status != model.RuntimeDisconnected {
 			a.state.Runtime.Message = message
-			runtimeState := a.state.Runtime
+			runtimeState := model.CloneRuntimeStatus(a.state.Runtime)
 			a.mu.Unlock()
 			a.emit("runtime:state", runtimeState)
 		} else {

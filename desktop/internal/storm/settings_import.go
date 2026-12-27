@@ -416,8 +416,10 @@ func parseTOMLInt(raw string) (int, error) {
 func parseTOMLFloat(raw string) (float64, error) {
 	clean := strings.ReplaceAll(strings.TrimSpace(raw), "_", "")
 	value, err := strconv.ParseFloat(clean, 64)
-	if err != nil {
-		return 0, fmt.Errorf("expected number")
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		// TOML allows nan/inf literals; they would break JSON state
+		// persistence and cloning, so reject them at import.
+		return 0, fmt.Errorf("expected finite number")
 	}
 	return value, nil
 }
@@ -446,6 +448,37 @@ func SettingsImportWarnings(profile model.SettingsProfile) []string {
 		if ip != nil && !ip.IsLoopback() && !auth {
 			warnings = append(warnings, fmt.Sprintf("LISTEN_IP %s with SOCKS authentication off exposes an open proxy to your network. The safe default is 127.0.0.1.", listenIP))
 			break
+		}
+	}
+	// Default SOCKS credentials are public knowledge; with authentication
+	// on they are the only thing between a non-loopback listener and an
+	// open proxy, and even on loopback any local app can use them.
+	password := profile.SOCKSPassword
+	if profile.CottenDNSOptions != nil {
+		if value, ok := (*profile.CottenDNSOptions)["SOCKS5_PASS"].(string); ok {
+			password = value
+		}
+	}
+	if auth && (password == "master_dns_vpn" || password == "") {
+		warnings = append(warnings, "SOCKS authentication uses the default password (master_dns_vpn), which is public knowledge. Change SOCKS5_PASS before importing.")
+	}
+	if profile.CottenDNSOptions != nil {
+		options := *profile.CottenDNSOptions
+		if enabled, ok := options["LOCAL_DNS_ENABLED"].(bool); ok && enabled {
+			// Fail closed: anything that is not provably loopback
+			// (non-loopback IP, hostname, zoned/bracketed forms) warns.
+			// An absent key uses the engine default 127.0.0.1.
+			if value, present := options["LOCAL_DNS_IP"]; present {
+				text, isString := value.(string)
+				trimmed := strings.TrimSpace(text)
+				ip := net.ParseIP(trimmed)
+				if !isString || (!strings.EqualFold(trimmed, "localhost") && (ip == nil || !ip.IsLoopback())) {
+					warnings = append(warnings, fmt.Sprintf("LOCAL_DNS_IP %v may expose an open DNS resolver to your network. The safe default is 127.0.0.1.", value))
+				}
+			}
+		}
+		if skip, ok := options["RESOLVER_TLS_INSECURE_SKIP_VERIFY"].(bool); ok && skip {
+			warnings = append(warnings, "RESOLVER_TLS_INSECURE_SKIP_VERIFY disables TLS certificate verification for resolver connections, so a network attacker can impersonate the resolver.")
 		}
 	}
 	paths := []string{profile.MTUServersFileName}

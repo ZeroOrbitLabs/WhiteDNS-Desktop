@@ -2310,7 +2310,12 @@ func (a *ARQ) retransmitPriorityKinds(jobs []rtxJob) []bool {
 		return kinds
 	}
 
-	frontBudget := a.windowSize / 10
+	a.mu.RLock()
+	windowSize := a.windowSize
+	sndNxt := a.sndNxt
+	a.mu.RUnlock()
+
+	frontBudget := windowSize / 10
 	if frontBudget < 1 {
 		frontBudget = 1
 	}
@@ -2321,7 +2326,6 @@ func (a *ARQ) retransmitPriorityKinds(jobs []rtxJob) []bool {
 		frontBudget = len(jobs)
 	}
 
-	sndNxt := a.sndNxt
 	bestIdx := make([]int, 0, frontBudget)
 	bestDist := make([]uint16, 0, frontBudget)
 
