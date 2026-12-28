@@ -8,6 +8,12 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.27
+
+- CottenMax startup retry pacing is back to the 1.4.23 behaviour that recovered on lossy paths (backoff 1,2,4,8,8s; FEC confirmation and probe resets get several attempts before a clear terminal failure) — still no endless verifying and no silent FEC downgrade.
+- macOS VPN mode no longer asks for the administrator password on every reopen: the installed proxy helper is tried via sudo first, and install/repair with a password happens only if that fails.
+- Master/Storm: the production servers now run the encrypted-downstream protocol, so default settings connect; the Legacy server compatibility toggle stays off.
+
 ## What's new in desktop-v1.4.26
 
 - CottenMax startup failures that cannot heal by retrying (server never confirms download FEC, or the probe stream is reset repeatedly) now stop with a clear, actionable error instead of an endless connecting retry; a plain stream reset is no longer mislabeled as FEC incompatibility.

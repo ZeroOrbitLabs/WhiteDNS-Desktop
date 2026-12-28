@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -143,6 +144,9 @@ func TestMacOSElevatingRunnerRepairsUnhealthyHelper(t *testing.T) {
 	base := func(_ context.Context, name string, args ...string) (string, error) {
 		if name == "sudo" {
 			sudoCalls++
+			if !healthy {
+				return "", errors.New("sudo: a password is required")
+			}
 			return "", nil
 		}
 		return "", errors.New("exit status 14")
@@ -155,7 +159,160 @@ func TestMacOSElevatingRunnerRepairsUnhealthyHelper(t *testing.T) {
 	if _, err := r.run(context.Background(), "networksetup", "-setwebproxystate", "Wi-Fi", "on"); err != nil {
 		t.Fatal(err)
 	}
-	if installs != 1 || sudoCalls != 1 {
-		t.Fatalf("unhealthy helper must repair once then sudo, installs=%d sudo=%d", installs, sudoCalls)
+	if installs != 1 || sudoCalls != 2 {
+		t.Fatalf("sudo failure must repair once then retry sudo, installs=%d sudo=%d", installs, sudoCalls)
 	}
+}
+
+// Regression: an installed helper whose health check is false (e.g. script
+// from an older build) must not prompt when sudo itself succeeds. Two
+// separate runners simulate disconnect + app restart.
+func TestMacOSElevatingRunnerUnhealthyHelperButSudoWorksNeverInstalls(t *testing.T) {
+	old := macOSProxyHelperHealthy
+	macOSProxyHelperHealthy = func() bool { return false }
+	defer func() { macOSProxyHelperHealthy = old }()
+	installs := 0
+	base := func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "sudo" {
+			return "", nil
+		}
+		return "", errors.New("exit status 14")
+	}
+	for i := 0; i < 2; i++ {
+		r := &macOSElevatingRunner{base: base, install: func(context.Context) error { installs++; return nil }}
+		if _, err := r.run(context.Background(), "networksetup", "-setwebproxystate", "Wi-Fi", "on"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if installs != 0 {
+		t.Fatalf("health must not gate sudo; expected no install prompt, installs=%d", installs)
+	}
+}
+
+// Sudo failure earns exactly one install, then a successful sudo retry, and
+// the reason plus health result are logged without command arguments.
+func TestMacOSElevatingRunnerSudoFailureInstallsOnceAndLogs(t *testing.T) {
+	oldHealth := macOSProxyHelperHealthy
+	macOSProxyHelperHealthy = func() bool { return false }
+	defer func() { macOSProxyHelperHealthy = oldHealth }()
+	oldLog := macOSElevationLog
+	var logged []string
+	macOSElevationLog = func(line string) { logged = append(logged, line) }
+	defer func() { macOSElevationLog = oldLog }()
+	installed := false
+	installs, sudoCalls := 0, 0
+	base := func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "sudo" {
+			sudoCalls++
+			if !installed {
+				return "", errors.New("sudo: a password is required")
+			}
+			return "", nil
+		}
+		return "", errors.New("exit status 14")
+	}
+	r := &macOSElevatingRunner{base: base, install: func(context.Context) error {
+		installs++
+		installed = true
+		return nil
+	}}
+	if _, err := r.run(context.Background(), "networksetup", "-setwebproxy", "Wi-Fi", "127.0.0.1", "10886", "on", "user", "secretpass"); err != nil {
+		t.Fatal(err)
+	}
+	if installs != 1 || sudoCalls != 2 {
+		t.Fatalf("expected exactly one install and sudo retry, installs=%d sudo=%d", installs, sudoCalls)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "a password is required") || !strings.Contains(logged[0], "healthy=false") {
+		t.Fatalf("sudo failure reason and health must be logged, got %v", logged)
+	}
+	if strings.Contains(logged[0], "secretpass") {
+		t.Fatalf("log must not contain command arguments: %s", logged[0])
+	}
+}
+
+// Restore (disconnect) must never remove the helper: it stays installed so
+// reconnecting does not ask for the password again.
+func TestMacOSRestoreNeverRemovesHelper(t *testing.T) {
+	var commands [][]string
+	runner := func(_ context.Context, name string, args ...string) (string, error) {
+		commands = append(commands, append([]string{name}, args...))
+		return "", nil
+	}
+	guard := &macOSSystemProxyGuard{
+		runner: runner,
+		snapshot: systemProxySnapshot{Values: map[string]string{
+			"Wi-Fi|web": "Enabled: No\nServer: \nPort: 0\n",
+		}},
+	}
+	if err := guard.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) == 0 {
+		t.Fatal("restore issued no commands")
+	}
+	for _, cmd := range commands {
+		if strings.Contains(strings.Join(cmd, " "), "--remove-self") {
+			t.Fatalf("restore must never remove the helper, commands=%v", commands)
+		}
+	}
+}
+
+// The install script transfers helper and rule as base64 payloads that
+// decode byte-for-byte to the intended contents, and verifies owner, mode
+// and content of the installed files.
+func TestMacOSHelperInstallScriptPayloadRoundTrip(t *testing.T) {
+	rule, err := macOSSudoersRule("modenbh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := macOSHelperInstallScript(rule)
+	payloads := macOSInstallPayloads(t, script)
+	if len(payloads) == 0 {
+		t.Fatalf("no base64 payloads in install script:\n%s", script)
+	}
+	seenHelper, seenRule := false, false
+	for _, payload := range payloads {
+		raw, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatalf("payload does not decode: %v", err)
+		}
+		switch string(raw) {
+		case macOSProxyHelperScript:
+			seenHelper = true
+		case rule:
+			seenRule = true
+		default:
+			t.Fatalf("unexpected payload content %q", raw)
+		}
+	}
+	if !seenHelper || !seenRule {
+		t.Fatalf("install script must carry helper and rule payloads, helper=%v rule=%v", seenHelper, seenRule)
+	}
+	for _, want := range []string{
+		"stat -f %Lp " + macOSProxyHelperPath,
+		"cmp -s - " + macOSProxyHelperPath,
+		"stat -f %Lp " + macOSSudoersPath,
+		"cmp -s - " + macOSSudoersPath,
+		"visudo -cf",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("install script missing verification %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "<<") {
+		t.Fatalf("install script must not use heredocs:\n%s", script)
+	}
+}
+
+func macOSInstallPayloads(t *testing.T, script string) []string {
+	t.Helper()
+	var payloads []string
+	for _, part := range strings.Split(script, "printf %s '")[1:] {
+		end := strings.Index(part, "'")
+		if end < 0 {
+			t.Fatalf("unterminated payload in script:\n%s", script)
+		}
+		payloads = append(payloads, part[:end])
+	}
+	return payloads
 }

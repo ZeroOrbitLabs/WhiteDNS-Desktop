@@ -227,17 +227,170 @@ func TestCottenMaxStartupTerminalOnRepeatedProbeResets(t *testing.T) {
 	c := &Client{log: log}
 	c.runtimePhase.Store(clientPhaseConnecting)
 	probeCalls := 0
-	err := c.runCottenMaxStartup(context.Background(), maxStartupFixture{
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
 		auth: func(context.Context) error { return nil },
 		probe: func(context.Context, int) error {
 			probeCalls++
 			return cottenmax.ErrStreamReset
 		},
-	})
-	if err == nil || probeCalls != 3 {
-		t.Fatalf("expected terminal error after 3 resets, err=%v probes=%d", err, probeCalls)
+	}, func(context.Context, time.Duration) bool { return true })
+	if err == nil || probeCalls != cottenMaxProbeResetLimit {
+		t.Fatalf("expected terminal error after %d resets, err=%v probes=%d", cottenMaxProbeResetLimit, err, probeCalls)
 	}
 	if c.runtimePhase.Load() == clientPhaseConnected {
 		t.Fatal("terminal failure reported connected")
+	}
+}
+
+// instantStartupSleep records requested backoff delays without waiting.
+func instantStartupSleep(delays *[]time.Duration) func(context.Context, time.Duration) bool {
+	return func(_ context.Context, delay time.Duration) bool {
+		*delays = append(*delays, delay)
+		return true
+	}
+}
+
+func startupTestClient(t *testing.T, fecDownload bool) (*Client, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "startup.log")
+	log := logger.NewWithFile("test", "WARN", path)
+	t.Cleanup(func() { _ = log.Close() })
+	c := &Client{log: log}
+	c.cfg.CottenMaxFECDownloadEnabled = fecDownload
+	c.runtimePhase.Store(clientPhaseConnecting)
+	return c, path
+}
+
+// A transient FEC-not-confirmed timeout must not kill startup: two failures
+// followed by a confirmed probe connect, with no silent FEC downgrade.
+func TestCottenMaxStartupFECNotConfirmedRetriesThenConnects(t *testing.T) {
+	c, path := startupTestClient(t, true)
+	probeCalls := 0
+	var delays []time.Duration
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error { return nil },
+		probe: func(context.Context, int) error {
+			probeCalls++
+			if probeCalls <= 2 {
+				return cottenmax.ErrFECNotConfirmed
+			}
+			return nil
+		},
+	}, instantStartupSleep(&delays))
+	if err != nil || probeCalls != 3 || c.runtimePhase.Load() != clientPhaseConnected {
+		t.Fatalf("expected connect after transient FEC failures, err=%v probes=%d phase=%d", err, probeCalls, c.runtimePhase.Load())
+	}
+	out := readFile(t, path)
+	if !strings.Contains(out, "download FEC on (effective)") {
+		t.Fatalf("startup log must state effective download FEC state:\n%s", out)
+	}
+	if strings.Contains(out, "failed permanently") {
+		t.Fatalf("transient FEC failure reported permanent:\n%s", out)
+	}
+}
+
+// A persistent FEC-not-confirmed failure is terminal after the cap, with the
+// typed error preserved for the caller.
+func TestCottenMaxStartupFECNotConfirmedTerminalAfterCap(t *testing.T) {
+	c, path := startupTestClient(t, true)
+	probeCalls := 0
+	var delays []time.Duration
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error { return nil },
+		probe: func(context.Context, int) error {
+			probeCalls++
+			return cottenmax.ErrFECNotConfirmed
+		},
+	}, instantStartupSleep(&delays))
+	if !errors.Is(err, cottenmax.ErrFECNotConfirmed) || probeCalls != cottenMaxFECNotConfirmedLimit {
+		t.Fatalf("expected typed terminal error after %d attempts, err=%v probes=%d", cottenMaxFECNotConfirmedLimit, err, probeCalls)
+	}
+	if c.runtimePhase.Load() == clientPhaseConnected {
+		t.Fatal("terminal FEC failure reported connected")
+	}
+	if out := readFile(t, path); !strings.Contains(out, "disable download FEC and reconnect") {
+		t.Fatalf("terminal FEC log must keep the actionable message:\n%s", out)
+	}
+}
+
+// Alternating authenticating failures and probe resets must still reach the
+// reset cap: a non-reset failure never clears the accumulated counters.
+func TestCottenMaxStartupAlternatingAuthFailAndResetTerminal(t *testing.T) {
+	c, _ := startupTestClient(t, false)
+	authCalls, probeCalls := 0, 0
+	var delays []time.Duration
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error {
+			authCalls++
+			if authCalls%2 == 0 {
+				return errors.New("resolver unavailable")
+			}
+			return nil
+		},
+		probe: func(context.Context, int) error {
+			probeCalls++
+			return cottenmax.ErrStreamReset
+		},
+	}, instantStartupSleep(&delays))
+	if !errors.Is(err, cottenmax.ErrStreamReset) || probeCalls != cottenMaxProbeResetLimit {
+		t.Fatalf("expected terminal reset error after %d resets, err=%v probes=%d auth=%d", cottenMaxProbeResetLimit, err, probeCalls, authCalls)
+	}
+}
+
+// Resets one below the cap followed by a successful probe connect.
+func TestCottenMaxStartupResetsBelowCapThenConnects(t *testing.T) {
+	c, _ := startupTestClient(t, false)
+	probeCalls := 0
+	var delays []time.Duration
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error { return nil },
+		probe: func(context.Context, int) error {
+			probeCalls++
+			if probeCalls < cottenMaxProbeResetLimit {
+				return cottenmax.ErrStreamReset
+			}
+			return nil
+		},
+	}, instantStartupSleep(&delays))
+	if err != nil || probeCalls != cottenMaxProbeResetLimit || c.runtimePhase.Load() != clientPhaseConnected {
+		t.Fatalf("expected connect below reset cap, err=%v probes=%d phase=%d", err, probeCalls, c.runtimePhase.Load())
+	}
+}
+
+// Backoff is exactly 1, 2, 4, 8, 8, ... seconds.
+func TestCottenMaxStartupBackoffSequence(t *testing.T) {
+	want := []time.Duration{
+		1 * time.Second, 2 * time.Second, 4 * time.Second,
+		8 * time.Second, 8 * time.Second, 8 * time.Second, 8 * time.Second,
+	}
+	for i, w := range want {
+		if got := cottenMaxStartupBackoff(i + 1); got != w {
+			t.Fatalf("attempt %d backoff=%s want %s", i+1, got, w)
+		}
+	}
+	// The loop must actually sleep with that sequence.
+	c, _ := startupTestClient(t, false)
+	probeCalls := 0
+	var delays []time.Duration
+	err := c.runCottenMaxStartupWithSleep(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error { return nil },
+		probe: func(context.Context, int) error {
+			probeCalls++
+			if probeCalls <= len(want) {
+				return errors.New("resolver unavailable")
+			}
+			return nil
+		},
+	}, instantStartupSleep(&delays))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(delays) != len(want) {
+		t.Fatalf("delays=%v want %v", delays, want)
+	}
+	for i := range want {
+		if delays[i] != want[i] {
+			t.Fatalf("delays=%v want %v", delays, want)
+		}
 	}
 }

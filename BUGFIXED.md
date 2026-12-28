@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.27
+- CottenMax verifying/retry and macOS VPN password-on-every-reopen (both still present in 1.4.26) fixed by returning the connection/elevation logic to the 1.4.23 behaviour without reintroducing any debug finding: 1.4.23 backoff pacing and thresholds with the bounded terminal state and typed FEC error kept; sudo-first elevation with install/repair only after sudo fails, helper persistence and narrow sudoers kept. Master/Storm needed no client change: the production servers were updated to the encrypted-downstream protocol, so the default settings connect and the Legacy toggle stays off.
+
 ## 1.4.26
 - Three live bugs fixed: CottenMax endless verifying retry with misleading FEC error (typed FEC error, terminal state after repeated probe resets, no silent downgrade); macOS VPN password on every reopen (proxy helper now persists, password only on install/repair after integrity check); Master/Storm all resolvers rejected UPLOAD_MTU 0 against a pre-encrypted-downstream server (explicit default-off Legacy server compatibility toggle + specific MTU probe failure reasons in logs).
 

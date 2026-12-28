@@ -89,13 +89,57 @@ type cottenMaxStartup interface {
 	Probe(context.Context, int) error
 }
 
+// Startup failure caps. A single transient failure must not kill startup
+// (the pre-1.4.26 behaviour kept retrying and recovered on lossy paths), but
+// a persistent incompatibility must still surface as a clear failed state
+// instead of an endless connecting retry.
+const (
+	// cottenMaxFECNotConfirmedLimit bounds consecutive attempts whose probe
+	// never confirms download FEC before startup fails permanently.
+	cottenMaxFECNotConfirmedLimit = 3
+	// cottenMaxProbeResetLimit bounds accumulated authenticated-probe stream
+	// resets before startup fails permanently.
+	cottenMaxProbeResetLimit = 8
+)
+
+// cottenMaxStartupBackoff is the retry delay after the given 1-based failed
+// attempt: 1s, 2s, 4s, then capped at 8s.
+func cottenMaxStartupBackoff(attempt int) time.Duration {
+	return time.Second << min(max(attempt-1, 0), 3)
+}
+
+func cottenMaxStartupSleep(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // Apps wait for authenticated transfer proof before enabling device routing.
 // Keep retrying without application traffic: a one-shot warmup timeout otherwise
 // leaves their local SOCKS listener alive but their VPN waiting forever. Each
 // stage gets its own deadline so a slow handshake cannot consume the probe's
 // entire budget. The same engine retains its resolver/session recovery state.
 func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartup) error {
+	return c.runCottenMaxStartupWithSleep(ctx, engine, cottenMaxStartupSleep)
+}
+
+func (c *Client) runCottenMaxStartupWithSleep(ctx context.Context, engine cottenMaxStartup, sleep func(context.Context, time.Duration) bool) error {
+	fecState := "off"
+	if c.cfg.CottenMaxFECDownloadEnabled {
+		fecState = "on"
+	}
+	c.log.Warnf("CottenMax startup: download FEC %s (effective); no automatic FEC downgrade", fecState)
+	// Failure counters are only cleared by success. An authenticating or
+	// other non-reset failure in between must not erase accumulated probe
+	// resets or FEC-not-confirmed attempts, or an alternating failure
+	// pattern would retry forever without ever reaching a cap.
 	consecutiveResets := 0
+	consecutiveFECNotConfirmed := 0
 	for attempt := 1; ctx.Err() == nil; attempt++ {
 		if c.runtimePhase.Load() == clientPhaseConnected {
 			return nil
@@ -116,6 +160,8 @@ func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartu
 			return nil
 		}
 		if err == nil {
+			consecutiveResets = 0
+			consecutiveFECNotConfirmed = 0
 			if c.runtimePhase.Swap(clientPhaseConnected) != clientPhaseConnected {
 				c.logConnectionProgress("connected", 100, "mode", "cottenmax")
 			}
@@ -127,31 +173,31 @@ func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartu
 			return nil
 		}
 		// Permanent configuration/compatibility failures must surface as a
-		// clear failed state, not an endless connecting retry: an FEC echo
-		// that never arrives, or the authenticated probe stream being reset
-		// three times in a row after authentication succeeded.
+		// clear failed state, not an endless connecting retry — but only
+		// once they persist: an FEC echo that never arrives across
+		// cottenMaxFECNotConfirmedLimit attempts, or the authenticated
+		// probe stream being reset cottenMaxProbeResetLimit times. A
+		// single timeout on a lossy path is transient and retries; FEC is
+		// never silently downgraded to make the probe pass.
 		if errors.Is(err, cottenmax.ErrFECNotConfirmed) {
-			c.log.Warnf("CottenMax %s failed permanently (%v); not retrying. Update the server or disable download FEC and reconnect.", stage, err)
-			return err
+			consecutiveFECNotConfirmed++
+			if consecutiveFECNotConfirmed >= cottenMaxFECNotConfirmedLimit {
+				c.log.Warnf("CottenMax %s failed permanently (%v) after %d attempts; not retrying. Update the server or disable download FEC and reconnect.", stage, err, consecutiveFECNotConfirmed)
+				return err
+			}
 		}
 		if stage == "verifying" && errors.Is(err, cottenmax.ErrStreamReset) {
 			consecutiveResets++
-			if consecutiveResets >= 3 {
+			if consecutiveResets >= cottenMaxProbeResetLimit {
 				c.log.Warnf("CottenMax %s failed permanently (%v) after %d resets; not retrying. Check the server build, domain and shared key, or disable download FEC if it is on.", stage, err, consecutiveResets)
 				return err
 			}
-		} else {
-			consecutiveResets = 0
 		}
-		delay := time.Second << min(attempt-1, 5)
+		delay := cottenMaxStartupBackoff(attempt)
 		c.log.Warnf("CottenMax %s failed (%v); retrying in %s. Check the resolver path, server build, domain and shared key if this persists.", stage, err, delay)
 		c.logConnectionProgress("retry", 10, "mode", "cottenmax", "stage", stage, "attempt", attempt, "retry_ms", delay.Milliseconds())
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !sleep(ctx, delay) {
 			return nil
-		case <-timer.C:
 		}
 	}
 	return nil

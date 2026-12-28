@@ -2,6 +2,14 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.27 — 2026-12-28
+
+- CottenMax startup retry returns to the 1.4.23 pacing (backoff 1,2,4,8,8s) that recovered on lossy paths: an unconfirmed download FEC is no longer terminal on the first timeout, and the repeated-probe-reset threshold rises from 3 to 8, with intermittent errors no longer resetting the counters. The debug fixes stay: no endless retry (FEC terminal after 3 consecutive attempts, resets after 8), the typed FEC error with its actionable message, and no silent FEC downgrade.
+- macOS VPN mode: elevation order returns to 1.4.23 — plain networksetup, then `sudo -n` with the installed helper, and only if sudo fails is the helper installed/repaired once with a password prompt. In 1.4.26 a health gate ran before sudo, so a helper from the previous build failed the check and asked for the password on every reopen. Helper persistence across disconnects, the validating wrapper, and the narrow sudoers rule stay; install payloads are base64-transferred and verified byte-for-byte after install.
+- Master/Storm: no client change. The production Master/Storm servers were updated to the encrypted-downstream protocol (built from this fork's engine sources), so they now connect with the default settings and the Legacy server compatibility toggle stays off.
+
+Contributors: Muse (implementation, at the user's direction without external review for this release).
+
 ## desktop-v1.4.26 — 2026-12-28
 
 - CottenMax: a stream reset before OPENED is no longer misreported as download-FEC incompatibility; only a missing FEC echo reports that (typed error). Permanent startup failures (FEC never confirmed, or the authenticated probe stream reset three times in a row) now stop with a clear failed state and actionable message instead of retrying forever; transient failures keep retrying with backoff up to 32s. No silent FEC downgrade.

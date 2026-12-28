@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/user"
@@ -18,9 +19,13 @@ import (
 // wildcard arguments). The wrapper only forwards the allowlisted proxy
 // subcommands after strict argument validation. The helper stays installed
 // across disconnects and app restarts so reconnecting does not ask for the
-// password again; it is removed only explicitly (--remove-self). Before
-// trusting an existing helper its content and mode are verified, so a stale
-// or tampered helper triggers one repair prompt instead of silent reuse.
+// password again; it is removed only explicitly (--remove-self). The order
+// is: plain networksetup, then sudo -n through the installed helper, and
+// only if sudo fails one install/repair prompt followed by a retry. The
+// helper's content/mode health is logged on sudo failure for diagnosis but
+// never gates the sudo attempt: gating on it asked for the password on
+// every reopen whenever the installed helper differed from the current
+// build's script, even though sudo itself would have succeeded.
 const (
 	macOSProxyHelperPath = "/Library/PrivilegedHelperTools/whitedns-proxy-helper"
 	macOSSudoersPath     = "/etc/sudoers.d/whitedns-proxy"
@@ -142,19 +147,27 @@ func newMacOSElevatingRunner(base SystemProxyCommandRunner) SystemProxyCommandRu
 	return r.run
 }
 
+// macOSElevationLog records why elevation fell through to an install
+// prompt. It must never receive command arguments: proxy mutations can
+// carry credentials.
+var macOSElevationLog = func(line string) {
+	fmt.Fprintln(os.Stderr, line)
+}
+
 func (r *macOSElevatingRunner) run(ctx context.Context, name string, args ...string) (string, error) {
 	output, err := r.base(ctx, name, args...)
 	if err == nil || name != "networksetup" || validateMacOSProxyMutation(args) != nil {
 		return output, err
 	}
-	// Plain call failed (typically exit status 14). Use the installed
-	// helper only if it is exactly the current validated script.
+	// Plain call failed (typically exit status 14). Try the installed
+	// helper via sudo -n first, without a health gate; only a sudo
+	// failure earns the one install/repair prompt.
 	sudoArgs := append([]string{"-n", macOSProxyHelperPath}, args...)
-	if macOSProxyHelperHealthy() {
-		if out, sudoErr := r.base(ctx, "sudo", sudoArgs...); sudoErr == nil {
-			return out, nil
-		}
+	out, sudoErr := r.base(ctx, "sudo", sudoArgs...)
+	if sudoErr == nil {
+		return out, nil
 	}
+	macOSElevationLog(fmt.Sprintf("macOS proxy helper: sudo -n failed (%v), helper healthy=%v; installing/repairing once", sudoErr, macOSProxyHelperHealthy()))
 	r.once.Do(func() { r.instErr = r.install(ctx) })
 	if r.instErr != nil {
 		return output, fmt.Errorf("%v (administrator approval to install the narrow proxy helper was not granted: %w)", err, r.instErr)
@@ -163,7 +176,8 @@ func (r *macOSElevatingRunner) run(ctx context.Context, name string, args ...str
 }
 
 // macOSProxyHelperHealthy reports whether the installed helper is a regular
-// non-symlink file with mode 0555 and byte-identical current contents.
+// non-symlink file with mode 0555 and byte-identical current contents. It is
+// diagnostic only (logged when sudo fails); it never gates the sudo attempt.
 var macOSProxyHelperHealthy = func() bool {
 	info, err := os.Lstat(macOSProxyHelperPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o555 {
@@ -182,20 +196,36 @@ func installMacOSSudoersRule(ctx context.Context, runner SystemProxyCommandRunne
 	if err != nil {
 		return err
 	}
-	// Write helper + rule via temp files, visudo-validate the rule, then
-	// install both root-owned and non-writable by the user.
-	script := "set -e; " +
-		"mkdir -p /Library/PrivilegedHelperTools; chown root:wheel /Library/PrivilegedHelperTools; chmod 755 /Library/PrivilegedHelperTools; " +
-		"if [ -L " + macOSProxyHelperPath + " ]; then rm -f " + macOSProxyHelperPath + "; fi; " +
-		"htmp=$(mktemp /tmp/whitedns-helper.XXXXXX); " +
-		"cat > \"$htmp\" <<'WHITEDNS_HELPER'\n" + macOSProxyHelperScript + "WHITEDNS_HELPER\n" +
-		"install -o root -g wheel -m 555 \"$htmp\" " + macOSProxyHelperPath + "; rm -f \"$htmp\"; " +
-		"tmp=$(mktemp /tmp/whitedns-sudoers.XXXXXX); " +
-		"cat > \"$tmp\" <<'WHITEDNS_RULE'\n" + rule + "WHITEDNS_RULE\n" +
-		"/usr/sbin/visudo -cf \"$tmp\" >/dev/null; " +
-		"install -o root -g wheel -m 440 \"$tmp\" " + macOSSudoersPath + "; " +
-		"rm -f \"$tmp\""
+	script := macOSHelperInstallScript(rule)
 	appleScript := "do shell script " + strconv.Quote(script) + " with administrator privileges with prompt \"WhiteDNS needs administrator approval once to install a narrow helper that only changes system proxy settings. It stays installed so reconnecting does not ask again.\""
 	_, err = runner(ctx, "osascript", "-e", appleScript)
 	return err
+}
+
+// macOSHelperInstallScript builds the root shell script run via AppleScript.
+// Helper and rule payloads travel base64-encoded so the installed files are
+// byte-for-byte the intended contents regardless of quoting through
+// AppleScript, and the script verifies owner, mode and content of both
+// installed files before succeeding. Payloads are plain base64 (no quotes
+// or shell metacharacters), safe inside single quotes.
+func macOSHelperInstallScript(rule string) string {
+	helperB64 := base64.StdEncoding.EncodeToString([]byte(macOSProxyHelperScript))
+	ruleB64 := base64.StdEncoding.EncodeToString([]byte(rule))
+	return "set -e; " +
+		"mkdir -p /Library/PrivilegedHelperTools; chown root:wheel /Library/PrivilegedHelperTools; chmod 755 /Library/PrivilegedHelperTools; " +
+		"if [ -L " + macOSProxyHelperPath + " ]; then rm -f " + macOSProxyHelperPath + "; fi; " +
+		"htmp=$(mktemp /tmp/whitedns-helper.XXXXXX); " +
+		"printf %s '" + helperB64 + "' | /usr/bin/base64 -D > \"$htmp\"; " +
+		"install -o root -g wheel -m 555 \"$htmp\" " + macOSProxyHelperPath + "; rm -f \"$htmp\"; " +
+		"tmp=$(mktemp /tmp/whitedns-sudoers.XXXXXX); " +
+		"printf %s '" + ruleB64 + "' | /usr/bin/base64 -D > \"$tmp\"; " +
+		"/usr/sbin/visudo -cf \"$tmp\" >/dev/null; " +
+		"install -o root -g wheel -m 440 \"$tmp\" " + macOSSudoersPath + "; " +
+		"rm -f \"$tmp\"; " +
+		"[ \"$(stat -f %Su " + macOSProxyHelperPath + ")\" = root ]; " +
+		"[ \"$(stat -f %Lp " + macOSProxyHelperPath + ")\" = 555 ]; " +
+		"printf %s '" + helperB64 + "' | /usr/bin/base64 -D | cmp -s - " + macOSProxyHelperPath + "; " +
+		"[ \"$(stat -f %Su " + macOSSudoersPath + ")\" = root ]; " +
+		"[ \"$(stat -f %Lp " + macOSSudoersPath + ")\" = 440 ]; " +
+		"printf %s '" + ruleB64 + "' | /usr/bin/base64 -D | cmp -s - " + macOSSudoersPath
 }

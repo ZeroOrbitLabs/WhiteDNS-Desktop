@@ -3,7 +3,7 @@
   "commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "base_commit": "ac8e86ed83a5006ab320468daaebe759d9574da6",
   "git_tree": "c70598b7dfc6ce836b55ade9869a05a998766ae3",
-  "source": "Upstream snapshot ac8e86e matching production server v2026.11.04.181141-ac8e86e, plus local Desktop diagnostics (1.4.14) and 2026-12-26 security-audit hardening fixes (desktop-v1.4.23) and ACK/RTO transmitted-gate fix (desktop-v1.4.24) and 1.4.25 engine fixes (packed-control receive cap/allowlist, legacy downstream HMAC, invalid-cookie tracker bucket, ARQ sndNxt race, fractional-second ticker, HTTP proxy host length).",
+  "source": "Upstream snapshot ac8e86e matching production server v2026.11.04.181141-ac8e86e, plus local Desktop diagnostics (1.4.14) and 2026-12-26 security-audit hardening fixes (desktop-v1.4.23) and ACK/RTO transmitted-gate fix (desktop-v1.4.24) and 1.4.25 engine fixes (packed-control receive cap/allowlist, legacy downstream HMAC, invalid-cookie tracker bucket, ARQ sndNxt race, fractional-second ticker, HTTP proxy host length). and 1.4.27 CottenMax startup-retry pacing (1.4.23 backoff/thresholds, bounded terminal state kept).",
   "source_tree_sha256_lf": "c4cd82f47d99699ee2406a3924b30cedb09d0a52be2fbb584936c1c3881cee81",
   "source_tree_hash_format": "SHA256 of path-sorted UTF-8 lines: sha256_lf + two spaces + path + LF. File hashes normalize CRLF to LF.",
   "soar_base": "v0.2.3",
@@ -306,7 +306,7 @@
     },
     {
       "path": "internal/client/cottenmax.go",
-      "sha256_lf": "c87952e01e4e604e31a46527a6a2bb776597ee7da8691663b6031125f6c8b393"
+      "sha256_lf": "e08797b43a576359dd4f3d67f31dd81e82a9f1dcd5291b898cdad1b33c85e52f"
     },
     {
       "path": "internal/client/cottenmax_discovery.go",
@@ -490,7 +490,7 @@
     },
     {
       "path": "internal/client/mtu_progress_test.go",
-      "sha256_lf": "70c6d5357885b7d020c2a43efad04e6be790e837ea366474adb285125f4d165c"
+      "sha256_lf": "bf598de2f1c9d4b8ad90f4fd0b33d6d0d4ea9de9ce98bb9cee468db3f80f510a"
     },
     {
       "path": "internal/client/ping_manager.go",
