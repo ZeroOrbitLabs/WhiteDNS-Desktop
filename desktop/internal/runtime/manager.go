@@ -21,9 +21,9 @@ import (
 	"time"
 
 	"whitedns-desktop/internal/cottendns"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/resolver"
-	"whitedns-desktop/internal/storm"
 	"whitedns-desktop/internal/traffic"
 )
 
@@ -171,7 +171,7 @@ func (m *Manager) RuntimeDir() string {
 	return m.options.RuntimeDir
 }
 
-func (m *Manager) Start(ctx context.Context, cfg storm.LaunchConfig) error {
+func (m *Manager) Start(ctx context.Context, cfg engineconfig.LaunchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m.mu.Lock()
@@ -210,7 +210,7 @@ func (m *Manager) Start(ctx context.Context, cfg storm.LaunchConfig) error {
 }
 
 // start owns lifecycleMu, including failure cleanup of partially started helpers.
-func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
+func (m *Manager) start(ctx context.Context, cfg engineconfig.LaunchConfig) error {
 	if cfg.TunEnabled && !TunModeSupported() {
 		return errors.New("automatic TUN mode is currently supported on Windows; use VPN or Proxy mode on this platform")
 	}
@@ -231,9 +231,8 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 	}
 	pruneRuntimeLogs(filepath.Join(m.options.RuntimeDir, "logs"))
 	m.debugLogf(debugLogs,
-		"Debug Desktop MasterDNS start requested: log_level=%s startup_mode=%s full_initial_mtu_scan=%t resolver_lines=%d resolver_path_set=%t listen=%s:%d public=%s:%d mtu_up=%d..%d mtu_down=%d..%d dup=%d/%d strategy=%d workers=%d/%d rx_channel=%d startup_loss=%t/%d/%d/%d recheck=%t/%d",
+		"Debug Desktop MasterDNS start requested: log_level=%s full_initial_mtu_scan=%t resolver_lines=%d resolver_path_set=%t listen=%s:%d public=%s:%d mtu_up=%d..%d mtu_down=%d..%d dup=%d/%d strategy=%d workers=%d/%d rx_channel=%d startup_loss=%t/%d/%d/%d recheck=%t/%d",
 		masterSettings.LogLevel,
-		masterSettings.StartupMode,
 		cfg.FullInitialMTUScan,
 		countResolverLines(cfg.Resolvers),
 		strings.TrimSpace(cfg.ResolversPath) != "",
@@ -291,7 +290,7 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 	}
 	clientTOML := cfg.ClientTOML
 	if engine == model.ImportTypeMasterDNS {
-		clientTOML = storm.RenderRuntimeClientTOML(cfg.Connection, masterSettings, mtuResolverStateFile)
+		clientTOML = engineconfig.RenderRuntimeClientTOML(cfg.Connection, masterSettings, mtuResolverStateFile)
 	}
 	if err := os.WriteFile(configFile, []byte(clientTOML), 0o600); err != nil {
 		return err
@@ -385,7 +384,7 @@ func (m *Manager) start(ctx context.Context, cfg storm.LaunchConfig) error {
 
 	if err := m.waitForListener(ctx, masterSettings.ListenIP, masterSettings.ListenPort, active, probeSOCKS5Listener); err != nil {
 		_ = m.stopActive()
-		return stormDNSReadinessError(err)
+		return engineReadinessError(err)
 	}
 	m.debugLogf(debugLogs, "Debug Desktop MasterDNS local port is ready: %s:%d", masterSettings.ListenIP, masterSettings.ListenPort)
 	// Connected must mean the tunnel carries traffic, for every engine.
@@ -535,7 +534,7 @@ func (m *Manager) SetResolverMTUScanPaused(paused bool) error {
 	return nil
 }
 
-func masterDNSLaunchEnv(cfg storm.LaunchConfig, mtuScanControlFile string) []string {
+func masterDNSLaunchEnv(cfg engineconfig.LaunchConfig, mtuScanControlFile string) []string {
 	if normalizeDNSEngine(cfg.Engine) != model.ImportTypeMasterDNS {
 		return nil
 	}
@@ -791,7 +790,7 @@ func managedHelperAccepted(path string) bool {
 	return true
 }
 
-func (m *Manager) startXray(ctx context.Context, cfg storm.LaunchConfig, active *activeProcess) error {
+func (m *Manager) startXray(ctx context.Context, cfg engineconfig.LaunchConfig, active *activeProcess) error {
 	binaryPath, err := m.resolveXrayBinary(ctx)
 	if err != nil {
 		return err
@@ -1047,8 +1046,8 @@ func (m *Manager) waitForListener(ctx context.Context, host string, port int, ac
 // verifyTunnel blocks until real traffic crosses the tunnel (an HTTPS
 // generate_204 through the engine SOCKS inbound) or the engine itself
 // reports a verified tunnel-ready progress event. Until then the UI stays
-// in Connecting for MasterDNS/StormDNS/Soar exactly as for CottenDNS.
-func (m *Manager) verifyTunnel(ctx context.Context, cfg storm.LaunchConfig, settings model.SettingsProfile, active *activeProcess) error {
+// in Connecting for MasterDNS/Soar exactly as for CottenDNS.
+func (m *Manager) verifyTunnel(ctx context.Context, cfg engineconfig.LaunchConfig, settings model.SettingsProfile, active *activeProcess) error {
 	engine := normalizeDNSEngine(cfg.Engine)
 	if engine == model.ImportTypeCottenDNS && active.cottenMaxStartup {
 		// CottenMax verification can legitimately take longer than the
@@ -1342,7 +1341,7 @@ func (m *Manager) readinessProcessState(active *activeProcess) (running bool, st
 	return false, active != nil && active.stopping
 }
 
-func stormDNSReadinessError(err error) error {
+func engineReadinessError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -1362,11 +1361,11 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 1024), 8*1024*1024)
 	for scanner.Scan() {
-		line := storm.CleanLogLine(scanner.Text())
+		line := engineconfig.CleanLogLine(scanner.Text())
 		if line == "" {
 			continue
 		}
-		if progress, ok := storm.ParseProgress(line); ok {
+		if progress, ok := engineconfig.ParseProgress(line); ok {
 			m.debugLogf(active.debugLogs,
 				"Debug Desktop parsed MasterDNS progress: phase=%s percent=%d completed=%d total=%d valid=%d rejected=%d",
 				progress.Phase,
@@ -1380,7 +1379,7 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 			m.progress(m.desktopProgress(active, progress))
 			continue
 		}
-		if resolvers, ok := storm.ParseResolverState(line); ok {
+		if resolvers, ok := engineconfig.ParseResolverState(line); ok {
 			m.debugLogf(active.debugLogs,
 				"Debug Desktop parsed MasterDNS resolver state: total=%d active=%d valid=%d rejected=%d pending=%d active_complete=%t valid_complete=%t details=%d",
 				resolvers.TotalCount,
@@ -1395,27 +1394,27 @@ func (m *Manager) drainOutput(active *activeProcess, stdout any) {
 			m.recordResolverState(active, resolvers)
 			continue
 		}
-		if stats, ok := storm.ParseTrafficStats(line); ok {
+		if stats, ok := engineconfig.ParseTrafficStats(line); ok {
 			m.recordLogTrafficStats(active, stats)
 			continue
 		}
-		if storm.IsSessionInitAttemptLog(line) {
+		if engineconfig.IsSessionInitAttemptLog(line) {
 			if progress, ok := m.recordSessionInitProgress(active, false); ok {
 				m.progress(progress)
 				m.state(model.RuntimeConnecting, "Initializing session")
 			}
 		}
-		if storm.IsSessionInitRetryLog(line) {
+		if engineconfig.IsSessionInitRetryLog(line) {
 			if progress, ok := m.recordSessionInitProgress(active, true); ok {
 				m.progress(progress)
 				m.state(model.RuntimeConnecting, "Session init retrying...")
 				m.markTargetUnavailable(active, false)
 			}
 		}
-		if storm.IsTargetServerUnavailableLog(line) || strings.HasPrefix(line, "SOAR_ERROR: no authenticated DNS tunnel") {
+		if engineconfig.IsTargetServerUnavailableLog(line) || strings.HasPrefix(line, "SOAR_ERROR: no authenticated DNS tunnel") {
 			m.notifyTargetUnavailable(active)
 		}
-		if storm.IsBenignLocalProxyAbortLog(line) {
+		if engineconfig.IsBenignLocalProxyAbortLog(line) {
 			continue
 		}
 		m.log(line)
@@ -1460,7 +1459,7 @@ func (m *Manager) watchMTUResolverStateFile(ctx context.Context, active *activeP
 			return true
 		}
 		lastRaw = rawText
-		state, ok := storm.ParseMTUResolverRuntimeState(rawText)
+		state, ok := engineconfig.ParseMTUResolverRuntimeState(rawText)
 		if !ok {
 			return true
 		}
@@ -1724,7 +1723,7 @@ func (m *Manager) waitForTunnelReady(ctx context.Context, active *activeProcess)
 	}
 }
 
-func cottenMaxStartup(cfg storm.LaunchConfig) bool {
+func cottenMaxStartup(cfg engineconfig.LaunchConfig) bool {
 	if normalizeDNSEngine(cfg.Engine) != model.ImportTypeCottenDNS {
 		return false
 	}
@@ -2278,7 +2277,7 @@ func appendUnique(values []string, value string) []string {
 	return append(values, value)
 }
 
-func publicListenTarget(cfg storm.LaunchConfig) (string, int) {
+func publicListenTarget(cfg engineconfig.LaunchConfig) (string, int) {
 	if cfg.PublicListenPort == 0 {
 		return cfg.Settings.ListenIP, cfg.Settings.ListenPort
 	}

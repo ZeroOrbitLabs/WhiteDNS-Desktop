@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 func (a *App) startSoarDNSScanner(connection model.ConnectionProfile, inputPath, inputName string, total, invalid, duplicates, parallel int) (model.ScannerState, error) {
-	parallel = min(normalizeDNSScannerParallel(parallel), storm.MaxSoarScannerParallel)
-	data, err := storm.RenderSoarScannerConfig(connection, parallel)
+	parallel = min(normalizeDNSScannerParallel(parallel), engineconfig.MaxSoarScannerParallel)
+	data, err := engineconfig.RenderSoarScannerConfig(connection, parallel)
 	if err != nil {
 		return a.GetScannerState(), err
 	}

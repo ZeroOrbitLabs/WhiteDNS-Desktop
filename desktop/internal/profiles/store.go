@@ -908,11 +908,11 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 	default:
 		profile.SingBoxInboundType = defaults.SingBoxInboundType
 	}
-	if strings.TrimSpace(profile.StormDNSListenIP) == "" {
-		profile.StormDNSListenIP = defaults.StormDNSListenIP
+	if strings.TrimSpace(profile.MasterDNSListenIP) == "" {
+		profile.MasterDNSListenIP = defaults.MasterDNSListenIP
 	}
-	if profile.StormDNSListenPort <= 0 || profile.StormDNSListenPort > 65535 {
-		profile.StormDNSListenPort = defaults.StormDNSListenPort
+	if profile.MasterDNSListenPort <= 0 || profile.MasterDNSListenPort > 65535 {
+		profile.MasterDNSListenPort = defaults.MasterDNSListenPort
 	}
 	if profile.LocalDNSPort <= 0 || profile.LocalDNSPort > 65535 {
 		profile.LocalDNSPort = defaults.LocalDNSPort
@@ -981,8 +981,6 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 		profile.MTURecheckIntervalMinutes = defaults.MTURecheckIntervalMinutes
 	}
 	profile.MTURecheckIntervalMinutes = clamp(profile.MTURecheckIntervalMinutes, 0, 1440, defaults.MTURecheckIntervalMinutes)
-	profile.MTUTestRetriesLogs = clamp(profile.MTUTestRetriesLogs, 1, 30, defaults.MTUTestRetriesLogs)
-	profile.MTUTestParallelismLogs = clamp(profile.MTUTestParallelismLogs, 1, 1000, defaults.MTUTestParallelismLogs)
 	switch strings.ToLower(strings.TrimSpace(profile.ConnectionStartupMode)) {
 	case model.ConnectionStartupModeStandard, "fast", "":
 		profile.ConnectionStartupMode = model.ConnectionStartupModeStandard
@@ -993,30 +991,17 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 	}
 	profile.RXTXWorkers = clamp(profile.RXTXWorkers, 1, 128, defaults.RXTXWorkers)
 	profile.TunnelProcessWorkers = clamp(profile.TunnelProcessWorkers, 1, 128, defaults.TunnelProcessWorkers)
-	profile.TXChannelSize = clamp(profile.TXChannelSize, 1, 1_000_000, defaults.TXChannelSize)
 	profile.RXChannelSize = clamp(profile.RXChannelSize, 1, 1_000_000, defaults.RXChannelSize)
-	profile.ResolverUDPConnectionPoolSize = clamp(profile.ResolverUDPConnectionPoolSize, 1, 4096, defaults.ResolverUDPConnectionPoolSize)
-	profile.StreamQueueInitialCapacity = clamp(profile.StreamQueueInitialCapacity, 1, 1_000_000, defaults.StreamQueueInitialCapacity)
-	profile.OrphanQueueInitialCapacity = clamp(profile.OrphanQueueInitialCapacity, 1, 1_000_000, defaults.OrphanQueueInitialCapacity)
-	profile.DNSResponseFragmentStoreCapacity = clamp(profile.DNSResponseFragmentStoreCapacity, 1, 1_000_000, defaults.DNSResponseFragmentStoreCapacity)
-	profile.MaxActiveStreams = clamp(profile.MaxActiveStreams, 1, 1_000_000, defaults.MaxActiveStreams)
 	profile.SessionInitRetryLinearAfter = clamp(profile.SessionInitRetryLinearAfter, 0, 1000, defaults.SessionInitRetryLinearAfter)
 	profile.SessionInitRacingCount = clamp(profile.SessionInitRacingCount, 1, 5, defaults.SessionInitRacingCount)
-	profile.PingWatchdogSeconds = clamp(profile.PingWatchdogSeconds, 1, 86400, defaults.PingWatchdogSeconds)
 	if profile.MTUTestTimeoutResolvers <= 0 {
 		profile.MTUTestTimeoutResolvers = defaults.MTUTestTimeoutResolvers
-	}
-	if profile.MTUTestTimeoutLogs <= 0 {
-		profile.MTUTestTimeoutLogs = defaults.MTUTestTimeoutLogs
 	}
 	if profile.TunnelPacketTimeoutSeconds <= 0 {
 		profile.TunnelPacketTimeoutSeconds = defaults.TunnelPacketTimeoutSeconds
 	}
 	if profile.DispatcherIdlePollIntervalSec <= 0 {
 		profile.DispatcherIdlePollIntervalSec = defaults.DispatcherIdlePollIntervalSec
-	}
-	if profile.LocalHandshakeTimeoutSeconds <= 0 {
-		profile.LocalHandshakeTimeoutSeconds = defaults.LocalHandshakeTimeoutSeconds
 	}
 	if profile.SOCKSUDPAssociateReadTimeoutSec <= 0 {
 		profile.SOCKSUDPAssociateReadTimeoutSec = defaults.SOCKSUDPAssociateReadTimeoutSec
@@ -1038,11 +1023,6 @@ func normalizeSettingsProfile(profile model.SettingsProfile) model.SettingsProfi
 	}
 	if profile.SessionInitBusyRetryIntervalSec <= 0 {
 		profile.SessionInitBusyRetryIntervalSec = defaults.SessionInitBusyRetryIntervalSec
-	}
-	switch strings.ToLower(profile.StartupMode) {
-	case "ask", "resolvers", "logs":
-	default:
-		profile.StartupMode = defaults.StartupMode
 	}
 	switch strings.ToUpper(profile.LogLevel) {
 	case "DEBUG", "INFO", "WARN", "ERROR":

@@ -11,24 +11,27 @@ import (
 	"whitedns-desktop/internal/model"
 )
 
-const stormDNSProfileSchema = "whitedns.profile"
+const connectionProfileSchema = "whitedns.profile"
 
-var stormDNSProfileURLPattern = regexp.MustCompile(`(?i)(soar|cottendns|stormdns|masterdns)://([A-Za-z0-9+/_=-]+)`)
+// The legacy stormdns:// scheme stays parseable: old clients used it for
+// several engines, and a StormDNS profile now migrates to MasterDNS (the
+// two shared the client and protocol). It is never generated any more.
+var connectionProfileURLPattern = regexp.MustCompile(`(?i)(soar|cottendns|stormdns|masterdns)://([A-Za-z0-9+/_=-]+)`)
 
-type stormDNSProfilePayload struct {
+type connectionProfilePayload struct {
 	Schema     string `json:"schema"`
 	Version    int    `json:"version"`
 	ImportType string `json:"import_type,omitempty"`
 	Profile    struct {
-		Name         string                `json:"name"`
-		ID           string                `json:"id,omitempty"`
-		SoarSettings *model.SoarSettings   `json:"soarSettings,omitempty"`
-		Resolvers    []string              `json:"resolvers,omitempty"`
-		Server       stormDNSProfileServer `json:"server"`
+		Name         string                  `json:"name"`
+		ID           string                  `json:"id,omitempty"`
+		SoarSettings *model.SoarSettings     `json:"soarSettings,omitempty"`
+		Resolvers    []string                `json:"resolvers,omitempty"`
+		Server       connectionProfileServer `json:"server"`
 	} `json:"profile"`
 }
 
-type stormDNSProfileServer struct {
+type connectionProfileServer struct {
 	Domain                string   `json:"domain"`
 	PublicKey             string   `json:"public_key,omitempty"`
 	Domains               []string `json:"domains,omitempty"`
@@ -47,17 +50,17 @@ func ParseConnectionProfileImports(rawText, resolverProfileID string, importType
 	if len(rawText) > maxProfileImportTextBytes {
 		return nil, fmt.Errorf("profile import text exceeds %d KiB", maxProfileImportTextBytes>>10)
 	}
-	matches := stormDNSProfileURLPattern.FindAllStringSubmatch(rawText, -1)
+	matches := connectionProfileURLPattern.FindAllStringSubmatch(rawText, -1)
 	if len(matches) > maxProfileImportCount {
 		return nil, fmt.Errorf("profile import contains more than %d profiles", maxProfileImportCount)
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no supported Soar, MasterDNS, StormDNS, or CottenDNS profiles found")
+		return nil, fmt.Errorf("no supported Soar, MasterDNS, or CottenDNS profiles found")
 	}
 
 	profiles := make([]model.ConnectionProfile, 0, len(matches))
 	for idx, match := range matches {
-		profile, err := parseStormDNSProfile(match[2], resolverProfileID, match[1], importType)
+		profile, err := parseConnectionProfile(match[2], resolverProfileID, match[1], importType)
 		if err != nil {
 			return nil, fmt.Errorf("profile %d: %w", idx+1, err)
 		}
@@ -74,7 +77,7 @@ func ExportConnectionProfile(profile model.ConnectionProfile) (string, error) {
 		return "", fmt.Errorf("at least one DNS tunnel domain is required")
 	}
 	if key == "" {
-		return "", fmt.Errorf("MasterDNS/StormDNS encryption key is required")
+		return "", fmt.Errorf("MasterDNS encryption key is required")
 	}
 	method := profile.EncryptionMethod
 	if method < 0 || method > 5 {
@@ -84,8 +87,8 @@ func ExportConnectionProfile(profile model.ConnectionProfile) (string, error) {
 		name = domains[0]
 	}
 
-	payload := stormDNSProfilePayload{
-		Schema:     stormDNSProfileSchema,
+	payload := connectionProfilePayload{
+		Schema:     connectionProfileSchema,
 		Version:    1,
 		ImportType: model.NormalizeImportType(profile.ImportType),
 	}
@@ -135,17 +138,17 @@ func IsExportableConnectionProfile(profile model.ConnectionProfile) bool {
 	return len(model.ConnectionDomains(profile)) > 0 && strings.TrimSpace(profile.EncryptionKey) != ""
 }
 
-func parseStormDNSProfile(encoded, resolverProfileID, scheme, legacyType string) (model.ConnectionProfile, error) {
-	raw, err := decodeStormDNSProfile(encoded)
+func parseConnectionProfile(encoded, resolverProfileID, scheme, legacyType string) (model.ConnectionProfile, error) {
+	raw, err := decodeConnectionProfile(encoded)
 	if err != nil {
 		return model.ConnectionProfile{}, err
 	}
 
-	var payload stormDNSProfilePayload
+	var payload connectionProfilePayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return model.ConnectionProfile{}, fmt.Errorf("invalid profile JSON")
 	}
-	if payload.Schema != stormDNSProfileSchema {
+	if payload.Schema != connectionProfileSchema {
 		return model.ConnectionProfile{}, fmt.Errorf("unsupported profile schema")
 	}
 	if payload.Version != 1 {
@@ -169,7 +172,7 @@ func parseStormDNSProfile(encoded, resolverProfileID, scheme, legacyType string)
 		key = strings.TrimSpace(payload.Profile.Server.EncryptionKeyCamel)
 	}
 	if key == "" {
-		return model.ConnectionProfile{}, fmt.Errorf("MasterDNS/StormDNS encryption key is required")
+		return model.ConnectionProfile{}, fmt.Errorf("MasterDNS encryption key is required")
 	}
 
 	method := 5
@@ -225,26 +228,27 @@ func parseStormDNSProfile(encoded, resolverProfileID, scheme, legacyType string)
 
 func connectionImportType(scheme, declared, legacyType string) (string, error) {
 	// Old clients used stormdns:// for several engines. A payload marker takes
-	// precedence there; the advanced choice is only a fallback for unmarked links.
-	if !strings.EqualFold(scheme, model.ImportTypeStormDNS) {
+	// precedence there; the advanced choice is only a fallback for unmarked
+	// links. A marker or choice naming the removed StormDNS engine migrates
+	// to MasterDNS, which shared its client and protocol.
+	if !strings.EqualFold(scheme, "stormdns") {
 		return model.NormalizeImportType(scheme), nil
 	}
 	value := strings.ToLower(strings.TrimSpace(declared))
 	if value == "" {
 		value = strings.ToLower(strings.TrimSpace(legacyType))
 	}
-	if value == "" {
-		return model.ImportTypeMasterDNS, nil
-	}
 	switch value {
-	case model.ImportTypeSoar, model.ImportTypeCottenDNS, model.ImportTypeMasterDNS, model.ImportTypeStormDNS:
+	case "", model.ImportTypeMasterDNS, "stormdns":
+		return model.ImportTypeMasterDNS, nil
+	case model.ImportTypeSoar, model.ImportTypeCottenDNS:
 		return value, nil
 	default:
 		return "", fmt.Errorf("unsupported profile import type")
 	}
 }
 
-func decodeStormDNSProfile(encoded string) ([]byte, error) {
+func decodeConnectionProfile(encoded string) ([]byte, error) {
 	value := strings.TrimSpace(encoded)
 	if value == "" {
 		return nil, fmt.Errorf("empty profile payload")

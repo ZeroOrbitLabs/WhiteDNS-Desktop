@@ -108,7 +108,7 @@ func TestSubscriptionRefreshPreservesPreferencesAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := decodeStormDNSProfile(strings.SplitN(link, "://", 2)[1])
+	raw, err := decodeConnectionProfile(strings.SplitN(link, "://", 2)[1])
 	if err != nil {
 		t.Fatal(err)
 	}

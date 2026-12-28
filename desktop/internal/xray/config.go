@@ -14,7 +14,7 @@ import (
 const (
 	InboundTag       = "whitedns-in"
 	TunInboundTag    = "whitedns-tun-in"
-	OutboundTag      = "stormdns-out"
+	OutboundTag      = "masterdns-out"
 	V2RayOutboundTag = "v2ray-out"
 	DirectTag        = "direct"
 	BlockTag         = "block"
@@ -28,8 +28,8 @@ func Enabled(settings model.SettingsProfile) bool {
 
 func MasterDNSSettings(settings model.SettingsProfile) model.SettingsProfile {
 	settings = profiles.NormalizeSettingsProfile(settings)
-	settings.ListenIP = settings.StormDNSListenIP
-	settings.ListenPort = settings.StormDNSListenPort
+	settings.ListenIP = settings.MasterDNSListenIP
+	settings.ListenPort = settings.MasterDNSListenPort
 	return settings
 }
 
@@ -59,8 +59,8 @@ func RenderDNSConfigWithTun(settings model.SettingsProfile) (string, error) {
 
 func renderDNSConfig(settings model.SettingsProfile, tunEnabled bool) (string, error) {
 	settings = profiles.NormalizeSettingsProfile(settings)
-	if settings.ListenPort == settings.StormDNSListenPort && settings.ListenIP == settings.StormDNSListenIP {
-		return "", fmt.Errorf("Xray proxy and MasterDNS/StormDNS upstream cannot use the same listen address")
+	if settings.ListenPort == settings.MasterDNSListenPort && settings.ListenIP == settings.MasterDNSListenIP {
+		return "", fmt.Errorf("Xray proxy and MasterDNS upstream cannot use the same listen address")
 	}
 
 	inbound := renderLocalInbound(settings.SingBoxInboundType, settings.ListenIP, settings.ListenPort, settings.SOCKS5Authentication, settings.SOCKSUsername, settings.SOCKSPassword)
@@ -68,8 +68,8 @@ func renderDNSConfig(settings model.SettingsProfile, tunEnabled bool) (string, e
 		"protocol": "socks",
 		"tag":      OutboundTag,
 		"settings": map[string]any{
-			"address": settings.StormDNSListenIP,
-			"port":    settings.StormDNSListenPort,
+			"address": settings.MasterDNSListenIP,
+			"port":    settings.MasterDNSListenPort,
 		},
 	}
 	if settings.SOCKS5Authentication {

@@ -8,11 +8,12 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
-## What's new in desktop-v1.4.27
+## What's new in desktop-v1.4.28
 
+- **StormDNS engine removed.** In this fork StormDNS was never a separate engine: it shared the MasterDNS client and protocol, and the official StormDNS server binary is an old plaintext build that does not work with the current client without the Legacy compatibility toggle. Keeping it only added maintenance surface and confusion, and MasterDNS covers the same path, so the engine, its vendored source, and its settings are gone. Saved StormDNS connection/settings profiles and old `stormdns://` links migrate to MasterDNS automatically; nothing else changes.
 - CottenMax startup retry pacing is back to the 1.4.23 behaviour that recovered on lossy paths (backoff 1,2,4,8,8s; FEC confirmation and probe resets get several attempts before a clear terminal failure) — still no endless verifying and no silent FEC downgrade.
 - macOS VPN mode no longer asks for the administrator password on every reopen: the installed proxy helper is tried via sudo first, and install/repair with a password happens only if that fails.
-- Master/Storm: the production servers now run the encrypted-downstream protocol, so default settings connect; the Legacy server compatibility toggle stays off.
+- Master: the production servers now run the encrypted-downstream protocol, so default settings connect; the Legacy server compatibility toggle stays off.
 
 ## What's new in desktop-v1.4.26
 
@@ -117,13 +118,13 @@ project, integrates [Lantern Soar](https://github.com/getlantern/soar), and vend
 in [`vendor/cottendns.json`](./vendor/cottendns.json).
 
 The desktop shell is built with [Wails](https://wails.io), and the proxy hop
-uses [Xray-core](https://github.com/XTLS/Xray-core). The MasterDNS and StormDNS
-engines are vendored in-tree under their own terms. Soar v0.2.6 is Apache-2.0 licensed and includes WhiteDNS transport changes; see [third-party notices](THIRD_PARTY_NOTICES.md).
+uses [Xray-core](https://github.com/XTLS/Xray-core). The MasterDNS
+engine is vendored in-tree under its own terms. Soar v0.2.6 is Apache-2.0 licensed and includes WhiteDNS transport changes; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Features
 
 - DNS tunneling client for macOS, Windows, and Linux.
-- Selectable engine: CottenDNS, MasterDNS, StormDNS, or Soar.
+- Selectable engine: CottenDNS, MasterDNS, or Soar.
 - Local SOCKS5 and HTTP proxy, with an optional managed system proxy that is
   restored on disconnect and after an unclean exit.
 - Multi-domain connection profiles, with import, export, and bulk management.

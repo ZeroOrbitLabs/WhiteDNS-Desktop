@@ -20,7 +20,6 @@ MasterDNS: https://github.com/masterking32/MasterDnsVPN — see the vendored `Ma
 
 CottenDNS: https://github.com/TaJirax/cottenDNS — pinned in `vendor/cottendns.json`; see the vendored `CottenDNS` source and its license.
 
-StormDNS: see the vendored `StormDNS` source and its license.
 
 Wails: https://github.com/wailsapp/wails (MIT). Xray-core: https://github.com/XTLS/Xray-core (MPL-2.0), downloaded unmodified by the packaging scripts from its pinned official release.
 

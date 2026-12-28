@@ -16,7 +16,7 @@ $(error --version requires a value; use `make all -- --version 1.1.4`)
 endif
 endif
 
-.PHONY: help deps dev build build-mac build-windows build-linux build-all all package package-mac package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all test test-desktop test-masterdns test-stormdns test-cottendns clean masterdns-client cottendns-client stormdns-client singbox-core singbox-core-all --version
+.PHONY: help deps dev build build-mac build-windows build-linux build-all all package package-mac package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all test test-desktop test-masterdns test-cottendns clean masterdns-client cottendns-client singbox-core singbox-core-all --version
 ifneq ($(VERSION_FROM_ARGS),)
 .PHONY: $(VERSION_FROM_ARGS)
 endif
@@ -102,8 +102,6 @@ test-desktop:
 test-masterdns:
 	cd MasterDnsVPN && go test ./...
 
-test-stormdns:
-	cd StormDNS && go test ./...
 
 test-cottendns:
 	cd CottenDNS && go test ./...
@@ -114,8 +112,6 @@ masterdns-client:
 cottendns-client:
 	$(DESKTOP_MAKE) cottendns-client
 
-stormdns-client:
-	$(DESKTOP_MAKE) stormdns-client
 
 singbox-core:
 	$(DESKTOP_MAKE) singbox-core

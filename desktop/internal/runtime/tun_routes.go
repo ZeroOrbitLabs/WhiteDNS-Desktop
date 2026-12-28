@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/resolver"
-	"whitedns-desktop/internal/storm"
 )
 
 // The bundled Xray creates a TUN device but does not configure OS routes.
@@ -24,7 +24,7 @@ import (
 // working full-device tunnel on platforms where only the adapter was created.
 func TunModeSupported() bool { return goruntime.GOOS == "windows" }
 
-func tunBypassPrefixes(cfg storm.LaunchConfig) ([]string, error) {
+func tunBypassPrefixes(cfg engineconfig.LaunchConfig) ([]string, error) {
 	var input io.Reader = strings.NewReader(cfg.Resolvers)
 	if cfg.ResolversPath != "" {
 		file, err := os.Open(cfg.ResolversPath)
@@ -91,7 +91,7 @@ func tunBypassPrefixes(cfg storm.LaunchConfig) ([]string, error) {
 
 func psLiteral(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
 
-func (m *Manager) checkTunAccess(ctx context.Context, cfg storm.LaunchConfig) error {
+func (m *Manager) checkTunAccess(ctx context.Context, cfg engineconfig.LaunchConfig) error {
 	if !cfg.TunEnabled {
 		return nil
 	}
@@ -104,7 +104,7 @@ func (m *Manager) checkTunAccess(ctx context.Context, cfg storm.LaunchConfig) er
 	return nil
 }
 
-func (m *Manager) configureTunRoutes(ctx context.Context, cfg storm.LaunchConfig, active *activeProcess) error {
+func (m *Manager) configureTunRoutes(ctx context.Context, cfg engineconfig.LaunchConfig, active *activeProcess) error {
 	if !cfg.TunEnabled {
 		return nil
 	}

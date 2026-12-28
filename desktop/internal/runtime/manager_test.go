@@ -16,16 +16,16 @@ import (
 	"testing/fstest"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
-	"whitedns-desktop/internal/storm"
 	"whitedns-desktop/internal/traffic"
 )
 
-func TestManagerStartsFakeStormDNSAndStopsCleanly(t *testing.T) {
+func TestManagerStartsFakeMasterDNSAndStopsCleanly(t *testing.T) {
 	tempDir := t.TempDir()
 	helper := buildFakeMasterDNSHelper(t, tempDir)
 	xray := buildFakeXrayHelper(t, tempDir)
-	stormPort := freePort(t)
+	enginePort := freePort(t)
 	publicPort := freePort(t)
 
 	var callbackMu sync.Mutex
@@ -51,21 +51,21 @@ func TestManagerStartsFakeStormDNSAndStopsCleanly(t *testing.T) {
 		},
 	)
 
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Settings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
 			ListenPort: publicPort,
 		},
 		MasterDNSSettings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
-			ListenPort: stormPort,
+			ListenPort: enginePort,
 		},
 		CoreEnabled:      true,
 		CoreConfig:       fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d}]}`, publicPort),
 		CoreProtocol:     "socks",
 		PublicListenIP:   "127.0.0.1",
 		PublicListenPort: publicPort,
-		ClientTOML:       fmt.Sprintf("LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = %d\n", stormPort),
+		ClientTOML:       fmt.Sprintf("LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = %d\n", enginePort),
 		Resolvers:        "1.1.1.1\n",
 	}
 	if err := manager.Start(context.Background(), cfg); err != nil {
@@ -139,7 +139,7 @@ func TestManagerUsesCottenDNSBinaryAndExactRuntimeConfigPath(t *testing.T) {
 		},
 		Callbacks{},
 	)
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Engine: model.ImportTypeCottenDNS,
 		Settings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
@@ -184,7 +184,7 @@ func TestManagerUsesCottenDNSBinaryAndExactRuntimeConfigPath(t *testing.T) {
 }
 
 func TestMasterDNSLaunchEnvAddsFullInitialMTUScanOnlyWhenRequested(t *testing.T) {
-	env := masterDNSLaunchEnv(storm.LaunchConfig{
+	env := masterDNSLaunchEnv(engineconfig.LaunchConfig{
 		FullInitialMTUScan: true,
 	}, "/tmp/scan-control")
 	values := make(map[string]string, len(env))
@@ -202,7 +202,7 @@ func TestMasterDNSLaunchEnvAddsFullInitialMTUScanOnlyWhenRequested(t *testing.T)
 		t.Fatalf("missing full MTU scan env: %#v", env)
 	}
 
-	env = masterDNSLaunchEnv(storm.LaunchConfig{
+	env = masterDNSLaunchEnv(engineconfig.LaunchConfig{
 		SkipInitialMTUScan: true,
 	}, "/tmp/scan-control")
 	values = make(map[string]string, len(env))
@@ -220,7 +220,7 @@ func TestMasterDNSLaunchEnvAddsFullInitialMTUScanOnlyWhenRequested(t *testing.T)
 		t.Fatalf("unexpected full scan env when only skip is requested: %#v", env)
 	}
 
-	env = masterDNSLaunchEnv(storm.LaunchConfig{}, "/tmp/scan-control")
+	env = masterDNSLaunchEnv(engineconfig.LaunchConfig{}, "/tmp/scan-control")
 	for _, item := range env {
 		key, _, _ := strings.Cut(item, "=")
 		if strings.HasPrefix(key, "WHITEDNS_SKIP_INITIAL_MTU") {
@@ -236,7 +236,7 @@ func TestManagerEmitsHostTrafficStatsFromSampler(t *testing.T) {
 	tempDir := t.TempDir()
 	helper := buildFakeMasterDNSHelper(t, tempDir)
 	xray := buildFakeXrayHelper(t, tempDir)
-	stormPort := freePort(t)
+	enginePort := freePort(t)
 	publicPort := freePort(t)
 
 	statsCh := make(chan model.TrafficStats, 8)
@@ -260,21 +260,21 @@ func TestManagerEmitsHostTrafficStatsFromSampler(t *testing.T) {
 		},
 	)
 
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Settings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
 			ListenPort: publicPort,
 		},
 		MasterDNSSettings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
-			ListenPort: stormPort,
+			ListenPort: enginePort,
 		},
 		CoreEnabled:      true,
 		CoreConfig:       fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d}]}`, publicPort),
 		CoreProtocol:     "socks",
 		PublicListenIP:   "127.0.0.1",
 		PublicListenPort: publicPort,
-		ClientTOML:       fmt.Sprintf("LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = %d\n", stormPort),
+		ClientTOML:       fmt.Sprintf("LISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = %d\n", enginePort),
 		Resolvers:        "1.1.1.1\n",
 	}
 	if err := manager.Start(context.Background(), cfg); err != nil {
@@ -529,7 +529,7 @@ func TestManagerRuntimeConfigForcesAndPurgesMTUResolverStateFile(t *testing.T) {
 	tempDir := t.TempDir()
 	helper := buildFakeMasterDNSHelper(t, tempDir)
 	xray := buildFakeXrayHelper(t, tempDir)
-	stormPort := freePort(t)
+	enginePort := freePort(t)
 	publicPort := freePort(t)
 
 	manager := NewManager(
@@ -544,7 +544,7 @@ func TestManagerRuntimeConfigForcesAndPurgesMTUResolverStateFile(t *testing.T) {
 		},
 		Callbacks{},
 	)
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Connection: model.ConnectionProfile{
 			Domain:           "v.example.com",
 			EncryptionKey:    "key",
@@ -556,7 +556,7 @@ func TestManagerRuntimeConfigForcesAndPurgesMTUResolverStateFile(t *testing.T) {
 		},
 		MasterDNSSettings: model.SettingsProfile{
 			ListenIP:   "127.0.0.1",
-			ListenPort: stormPort,
+			ListenPort: enginePort,
 		},
 		CoreEnabled:      true,
 		CoreConfig:       fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d}]}`, publicPort),
@@ -641,7 +641,7 @@ func TestManagerDoesNotAppendHistoricalResolversToSelectedInput(t *testing.T) {
 				}
 				enginePort, publicPort := freePort(t), freePort(t)
 				selected := "198.51.100.1:5353\n[2001:db8::1]:5300\n"
-				cfg := storm.LaunchConfig{
+				cfg := engineconfig.LaunchConfig{
 					Engine:            mode.engine,
 					Settings:          model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: publicPort},
 					MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: enginePort},
@@ -882,8 +882,8 @@ func TestResolveBinaryMissingHelperMessageMentionsClients(t *testing.T) {
 	}
 }
 
-func TestStormDNSReadinessErrorUsesUnavailableMessage(t *testing.T) {
-	err := stormDNSReadinessError(fmt.Errorf("proxy port did not open at 127.0.0.1:10887"))
+func TestEngineReadinessErrorUsesUnavailableMessage(t *testing.T) {
+	err := engineReadinessError(fmt.Errorf("proxy port did not open at 127.0.0.1:10887"))
 	if err == nil {
 		t.Fatal("expected readiness error")
 	}
@@ -1647,7 +1647,7 @@ func TestCottenMaxStartupRecoveryIsScopedToSelectedMaxMode(t *testing.T) {
 	} {
 		t.Run(tc.engine+"/"+tc.mode, func(t *testing.T) {
 			options := map[string]any{"TUNNEL_MODE": tc.mode}
-			cfg := storm.LaunchConfig{Engine: tc.engine, Settings: model.SettingsProfile{CottenDNSOptions: &options}}
+			cfg := engineconfig.LaunchConfig{Engine: tc.engine, Settings: model.SettingsProfile{CottenDNSOptions: &options}}
 			if got := cottenMaxStartup(cfg); got != tc.want {
 				t.Fatalf("recovery enabled=%v, want %v", got, tc.want)
 			}
@@ -1687,7 +1687,7 @@ func TestVerifyTunnelRequiresProbeSuccess(t *testing.T) {
 		return errProbe
 	}}, Callbacks{})
 	manager.active = active
-	cfg := storm.LaunchConfig{Engine: model.ImportTypeMasterDNS}
+	cfg := engineconfig.LaunchConfig{Engine: model.ImportTypeMasterDNS}
 	settings := model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: 1080}
 	if err := manager.verifyTunnel(context.Background(), cfg, settings, active); err == nil {
 		t.Fatal("tunnel reported verified without probe success")

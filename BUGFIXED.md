@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.28
+- StormDNS engine removed (not a bug fix, a deliberate removal): it was not a separate engine in this fork — it shared the MasterDNS client and protocol — and the official StormDNS server binary is an old plaintext build that needs the Legacy compatibility toggle with the current client, so keeping it only added maintenance surface and confusion while MasterDNS covers the same path. Saved StormDNS profiles and `stormdns://` links migrate to MasterDNS automatically. Includes the unpublished 1.4.27 fixes below.
+
 ## 1.4.27
 - CottenMax verifying/retry and macOS VPN password-on-every-reopen (both still present in 1.4.26) fixed by returning the connection/elevation logic to the 1.4.23 behaviour without reintroducing any debug finding: 1.4.23 backoff pacing and thresholds with the bounded terminal state and typed FEC error kept; sudo-first elevation with install/repair only after sudo fails, helper persistence and narrow sudoers kept. Master/Storm needed no client change: the production servers were updated to the encrypted-downstream protocol, so the default settings connect and the Legacy toggle stays off.
 

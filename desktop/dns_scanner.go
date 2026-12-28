@@ -17,11 +17,11 @@ import (
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	"whitedns-desktop/internal/resolver"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 const (
@@ -227,7 +227,7 @@ func (a *App) StartScannerScan(request model.ScannerStartRequest) (model.Scanner
 	if err != nil {
 		return a.GetScannerState(), err
 	}
-	clientTOML := storm.RenderScannerClientTOML(connection, listenPort, apiPort, scanParallel)
+	clientTOML := engineconfig.RenderScannerClientTOML(connection, listenPort, apiPort, scanParallel)
 	if err := os.WriteFile(configFile, []byte(clientTOML), 0o600); err != nil {
 		return a.GetScannerState(), err
 	}
@@ -350,7 +350,7 @@ func (a *App) startConnectionUpgradeScannerRun(plan connectionUpgradeScanPlan) e
 	if err != nil {
 		return err
 	}
-	clientTOML := storm.RenderConnectionUpgradeScannerClientTOML(plan.Connection, plan.Settings, listenPort, apiPort, scanParallel)
+	clientTOML := engineconfig.RenderConnectionUpgradeScannerClientTOML(plan.Connection, plan.Settings, listenPort, apiPort, scanParallel)
 	if err := os.WriteFile(configFile, []byte(clientTOML), 0o600); err != nil {
 		return err
 	}
@@ -812,15 +812,15 @@ func (a *App) runDNSScannerProcess(ctx context.Context, runID int64, binaryPath 
 }
 
 func (a *App) handleDNSScannerLogLine(runID int64, line string) {
-	if event, ok := storm.ParseScannerEvent(line); ok {
+	if event, ok := engineconfig.ParseScannerEvent(line); ok {
 		a.applyDNSScannerEvent(runID, event)
 		return
 	}
-	if resolvers, ok := storm.ParseResolverState(line); ok {
+	if resolvers, ok := engineconfig.ParseResolverState(line); ok {
 		a.applyDNSScannerResolverState(runID, resolvers)
 		return
 	}
-	if progress, ok := storm.ParseProgress(line); ok {
+	if progress, ok := engineconfig.ParseProgress(line); ok {
 		a.scannerMu.Lock()
 		if a.scannerRunID == runID && a.scannerState.Status == model.ScannerRunning {
 			if !a.scannerInputStarted {
@@ -973,7 +973,7 @@ func (a *App) applyDNSScannerResolverState(runID int64, resolvers model.Resolver
 	}
 }
 
-func (a *App) applyDNSScannerEvent(runID int64, event storm.ScannerEvent) {
+func (a *App) applyDNSScannerEvent(runID int64, event engineconfig.ScannerEvent) {
 	a.scannerMu.Lock()
 	if a.scannerRunID != runID || a.scannerState.Status != model.ScannerRunning {
 		a.scannerMu.Unlock()
@@ -1758,7 +1758,7 @@ func (a *App) scannerBootstrapResolverFile(connectionID string, runtimeDir strin
 }
 
 func (a *App) connectionUpgradeScanPlan(state model.AppState, settings model.SettingsProfile) (connectionUpgradeScanPlan, error) {
-	connection, ok := storm.SelectedConnection(state)
+	connection, ok := engineconfig.SelectedConnection(state)
 	if !ok {
 		return connectionUpgradeScanPlan{}, fmt.Errorf("connection profile is missing")
 	}

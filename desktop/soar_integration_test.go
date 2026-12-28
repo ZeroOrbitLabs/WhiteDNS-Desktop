@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"whitedns-desktop/internal/cottendns"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 func TestWriteSoarUIFixture(t *testing.T) {
@@ -101,11 +101,11 @@ func TestLiveSoarDesktopProxyPath(t *testing.T) {
 	}
 	settings := model.DefaultSoarSettingsProfile()
 	settings.ListenPort = port()
-	settings.StormDNSListenPort = port()
+	settings.MasterDNSListenPort = port()
 	settings.SingBoxSetSystemProxy = false
 	state.SettingsProfiles = append(state.SettingsProfiles, settings)
 	state.SelectedSettingsProfileID = settings.ID
-	cfg, err := storm.BuildLaunchConfig(state)
+	cfg, err := engineconfig.BuildLaunchConfig(state)
 	if err != nil {
 		t.Fatal(err)
 	}

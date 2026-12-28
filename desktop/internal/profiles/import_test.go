@@ -9,10 +9,10 @@ import (
 	"whitedns-desktop/internal/model"
 )
 
-const sampleStormDNSProfile = "stormdns://eyJzY2hlbWEiOiJ3aGl0ZWRucy5wcm9maWxlIiwidmVyc2lvbiI6MSwicHJvZmlsZSI6eyJuYW1lIjoiQE1hc2lyX1NlZmlk8J-ViuKtkO-4jygxKSIsInNlcnZlciI6eyJkb21haW4iOiJ2MS5tYXNpci1zZWZpZC5teSIsImVuY3J5cHRpb25fa2V5IjoiVGVsZWdyYW0tQ2hhbm5lbC0tLT5ATWFzaXJfU2VmaWQiLCJlbmNyeXB0aW9uX21ldGhvZCI6MX19fQ"
+const sampleLegacyProfileLink = "stormdns://eyJzY2hlbWEiOiJ3aGl0ZWRucy5wcm9maWxlIiwidmVyc2lvbiI6MSwicHJvZmlsZSI6eyJuYW1lIjoiQE1hc2lyX1NlZmlk8J-ViuKtkO-4jygxKSIsInNlcnZlciI6eyJkb21haW4iOiJ2MS5tYXNpci1zZWZpZC5teSIsImVuY3J5cHRpb25fa2V5IjoiVGVsZWdyYW0tQ2hhbm5lbC0tLT5ATWFzaXJfU2VmaWQiLCJlbmNyeXB0aW9uX21ldGhvZCI6MX19fQ"
 
-func TestParseConnectionProfileImportsParsesStormDNSURLAsMasterDNSByDefault(t *testing.T) {
-	profiles, err := ParseConnectionProfileImports(sampleStormDNSProfile, "resolver-custom", "")
+func TestParseConnectionProfileImportsParsesLegacyURLAsMasterDNSByDefault(t *testing.T) {
+	profiles, err := ParseConnectionProfileImports(sampleLegacyProfileLink, "resolver-custom", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,22 +41,23 @@ func TestParseConnectionProfileImportsParsesStormDNSURLAsMasterDNSByDefault(t *t
 	}
 }
 
-func TestParseConnectionProfileImportsPreservesStormDNSWhenRequested(t *testing.T) {
-	profiles, err := ParseConnectionProfileImports(sampleStormDNSProfile, "resolver-custom", model.ImportTypeStormDNS)
+// A legacy choice naming the removed StormDNS engine migrates to MasterDNS.
+func TestParseConnectionProfileImportsMigratesStormDNSChoiceToMasterDNS(t *testing.T) {
+	profiles, err := ParseConnectionProfileImports(sampleLegacyProfileLink, "resolver-custom", "stormdns")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(profiles) != 1 {
 		t.Fatalf("expected 1 profile, got %d", len(profiles))
 	}
-	if profiles[0].ImportType != model.ImportTypeStormDNS {
+	if profiles[0].ImportType != model.ImportTypeMasterDNS {
 		t.Fatalf("unexpected import type: %q", profiles[0].ImportType)
 	}
 }
 
 func TestParseConnectionProfileImportsParsesMultipleURLs(t *testing.T) {
-	first := encodedStormDNSProfile(t, "First", "one.example.com", "key-1", 1)
-	second := encodedStormDNSProfile(t, "Second", "two.example.com.", "key-2", 2)
+	first := encodedConnectionProfile(t, "First", "one.example.com", "key-1", 1)
+	second := encodedConnectionProfile(t, "Second", "two.example.com.", "key-2", 2)
 
 	profiles, err := ParseConnectionProfileImports(strings.Join([]string{first, " ", second}, "\n"), "", "")
 	if err != nil {
@@ -77,7 +78,7 @@ func TestParseConnectionProfileImportsRejectsMissingURLs(t *testing.T) {
 }
 
 func TestParseConnectionProfileImportsRejectsInvalidProfile(t *testing.T) {
-	link := encodedStormDNSProfile(t, "Broken", "", "key", 1)
+	link := encodedConnectionProfile(t, "Broken", "", "key", 1)
 	if _, err := ParseConnectionProfileImports(link, "", ""); err == nil {
 		t.Fatal("expected invalid profile error")
 	}
@@ -131,7 +132,7 @@ func TestConnectionProfileImportExportPreservesMultipleDomains(t *testing.T) {
 }
 
 func TestParseConnectionProfileImportsAcceptsCottenDNSScheme(t *testing.T) {
-	link := strings.TrimPrefix(encodedStormDNSProfile(t, "Cotten", "cotten.example.com", "key", 1), "stormdns://")
+	link := strings.TrimPrefix(encodedConnectionProfile(t, "Cotten", "cotten.example.com", "key", 1), "stormdns://")
 	profiles, err := ParseConnectionProfileImports("cottendns://"+link, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -142,8 +143,8 @@ func TestParseConnectionProfileImportsAcceptsCottenDNSScheme(t *testing.T) {
 }
 
 func TestCottenDNSSchemeTakesPrecedenceOverImportDialogDefault(t *testing.T) {
-	link := strings.Replace(encodedStormDNSProfile(t, "Cotten", "cot.example.org", "test-key", 5), "stormdns://", "cottendns://", 1)
-	for _, requested := range []string{"", model.ImportTypeMasterDNS, model.ImportTypeStormDNS, model.ImportTypeSoar} {
+	link := strings.Replace(encodedConnectionProfile(t, "Cotten", "cot.example.org", "test-key", 5), "stormdns://", "cottendns://", 1)
+	for _, requested := range []string{"", model.ImportTypeMasterDNS, "stormdns", model.ImportTypeSoar} {
 		t.Run("requested="+requested, func(t *testing.T) {
 			imported, err := ParseConnectionProfileImports(link, "resolver-test", requested)
 			if err != nil {
@@ -191,7 +192,7 @@ func TestExportConnectionProfilesRejectsEmptyExport(t *testing.T) {
 }
 
 func TestImportEngineMarkersTakePrecedenceOverLegacyChoice(t *testing.T) {
-	for _, engine := range []string{model.ImportTypeMasterDNS, model.ImportTypeStormDNS, model.ImportTypeCottenDNS} {
+	for _, engine := range []string{model.ImportTypeMasterDNS, model.ImportTypeCottenDNS} {
 		t.Run(engine, func(t *testing.T) {
 			profile := modelConnectionProfile("Marked", "marked.example.org", "test-key", 1)
 			profile.ImportType = engine
@@ -211,15 +212,16 @@ func TestImportEngineMarkersTakePrecedenceOverLegacyChoice(t *testing.T) {
 		})
 	}
 	// The historical stormdns scheme without a payload marker keeps its
-	// MasterDNS default and still accepts an explicit legacy choice.
-	link := encodedStormDNSProfile(t, "Legacy", "legacy.example.org", "key", 1)
-	for _, choice := range []string{"", model.ImportTypeStormDNS, model.ImportTypeCottenDNS} {
+	// MasterDNS default; an explicit legacy StormDNS choice also migrates
+	// to MasterDNS, while a CottenDNS choice is still honoured.
+	link := encodedConnectionProfile(t, "Legacy", "legacy.example.org", "key", 1)
+	for _, choice := range []string{"", "stormdns", model.ImportTypeCottenDNS} {
 		values, err := ParseConnectionProfileImports(link, "resolver", choice)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := choice
-		if want == "" {
+		if want == "" || want == "stormdns" {
 			want = model.ImportTypeMasterDNS
 		}
 		if values[0].ImportType != want {
@@ -239,10 +241,10 @@ func TestLegacySchemeUsesSoarPayloadMarker(t *testing.T) {
 	}
 }
 
-func encodedStormDNSProfile(t *testing.T, name, domain, key string, method int) string {
+func encodedConnectionProfile(t *testing.T, name, domain, key string, method int) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
-		"schema":  stormDNSProfileSchema,
+		"schema":  connectionProfileSchema,
 		"version": 1,
 		"profile": map[string]any{
 			"name": name,

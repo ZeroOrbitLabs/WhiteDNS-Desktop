@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
-	"whitedns-desktop/internal/storm"
 )
 
 func TestSoarRuntimeUsesDedicatedHelperAndJSONBehindXray(t *testing.T) {
@@ -31,7 +31,7 @@ func main(){c:=flag.String("config","","");r:=flag.String("resolvers","","");fla
 	xray := buildFakeXrayHelper(t, dir)
 	internal, public := freePort(t), freePort(t)
 	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), SoarBinaryPath: binary, BinaryPath: "must-not-use-master", XrayBinaryPath: xray, TunnelProbe: func(context.Context, string, string, string) error { return nil }, StopTimeout: time.Second}, Callbacks{})
-	cfg := storm.LaunchConfig{Engine: model.ImportTypeSoar, MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: internal}, PublicListenIP: "127.0.0.1", PublicListenPort: public, CoreEnabled: true, CoreConfig: fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d}]}`, public), ClientTOML: fmt.Sprintf(`{"listen":"127.0.0.1:%d"}`, internal), Resolvers: "1.1.1.1\n"}
+	cfg := engineconfig.LaunchConfig{Engine: model.ImportTypeSoar, MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: internal}, PublicListenIP: "127.0.0.1", PublicListenPort: public, CoreEnabled: true, CoreConfig: fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d}]}`, public), ClientTOML: fmt.Sprintf(`{"listen":"127.0.0.1:%d"}`, internal), Resolvers: "1.1.1.1\n"}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := m.Start(ctx, cfg); err != nil {

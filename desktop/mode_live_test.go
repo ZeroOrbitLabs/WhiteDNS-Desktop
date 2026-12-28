@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 // Opt-in operator test. Private subscription contents and engine output never
@@ -76,14 +76,14 @@ func TestLiveDesktopModes(t *testing.T) {
 		defer l.Close()
 		return l.Addr().(*net.TCPAddr).Port
 	}
-	settings.ListenPort, settings.StormDNSListenPort = port(), port()
+	settings.ListenPort, settings.MasterDNSListenPort = port(), port()
 	state.SettingsProfiles = []model.SettingsProfile{settings}
 	state.SelectedSettingsProfileID = settings.ID
 	state.TunnelMode = os.Getenv("WHITEDNS_LIVE_MODE")
 	if state.TunnelMode == "" {
 		state.TunnelMode = "proxy"
 	}
-	cfg, err := storm.BuildLaunchConfig(state)
+	cfg, err := engineconfig.BuildLaunchConfig(state)
 	if err != nil {
 		t.Fatal("test configuration failed")
 	}

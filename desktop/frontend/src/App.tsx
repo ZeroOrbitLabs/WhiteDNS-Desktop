@@ -211,7 +211,6 @@ const dashboardNativeSelectThreshold = 500;
 const whiteDnsTelegramUrl = "https://t.me/whitedns";
 const importTypeOptions: Array<[ImportType, string]> = [
   ["masterdns", "MasterDNS"],
-  ["stormdns", "StormDNS"],
   ["cottendns", "CottenDNS"],
   ["soar", "Soar"],
 ];
@@ -286,12 +285,13 @@ function normalizeRuntimeLogEntry(value: RuntimeLogEntry | string): RuntimeLogEn
 }
 
 function normalizeImportType(value?: string): ImportType {
-  return value === "stormdns" || value === "cottendns" || value === "soar" ? value : "masterdns";
+  // A saved StormDNS profile migrates to MasterDNS, which shared its client and protocol.
+  return value === "cottendns" || value === "soar" ? value : "masterdns";
 }
 
 function importTypeLabel(value?: string): string {
   const normalized = normalizeImportType(value);
-  return normalized === "soar" ? "Soar" : normalized === "stormdns" ? "StormDNS" : normalized === "cottendns" ? "CottenDNS" : "MasterDNS";
+  return normalized === "soar" ? "Soar" : normalized === "cottendns" ? "CottenDNS" : "MasterDNS";
 }
 
 function settingsEngineLabel(profile?: SettingsProfile, engine?: string): string {
@@ -786,7 +786,7 @@ function dnsEngineProxyEndpoint(settings?: SettingsProfile, engine?: ImportType)
     const listenPort = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 18000;
     return proxyEndpoint(listenIp, listenPort);
   }
-  return proxyEndpoint(settings.stormDnsListenIp, settings.stormDnsListenPort);
+  return proxyEndpoint(settings.masterDnsListenIp, settings.masterDnsListenPort);
 }
 
 type ProxyCountryInfo = {
@@ -1355,7 +1355,7 @@ function App() {
           <DialogContent className="max-h-[calc(100svh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-3xl">
             <DialogHeader>
               <DialogTitle>client_config.toml</DialogTitle>
-              <DialogDescription>Exported MasterDNS/StormDNS client configuration for the selected profiles.</DialogDescription>
+              <DialogDescription>Exported MasterDNS client configuration for the selected profiles.</DialogDescription>
             </DialogHeader>
             <Textarea
               readOnly
@@ -3646,7 +3646,7 @@ function ConnectionsPage({
         <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Import Connections</DialogTitle>
-            <DialogDescription>Paste an HTTPS subscription URL, or Soar, MasterDNS, StormDNS or CottenDNS profile links.</DialogDescription>
+            <DialogDescription>Paste an HTTPS subscription URL, or Soar, MasterDNS or CottenDNS profile links.</DialogDescription>
           </DialogHeader>
           <TextAreaField
             label="Profiles"
@@ -4730,18 +4730,6 @@ function SettingsFields({
             }
             options={importTypeOptions}
           />
-          {normalizeImportType(draft.importType) === "stormdns" && (
-            <SelectField
-              label="Startup mode"
-              value={draft.startupMode}
-              onChange={(startupMode) => onDraft({ ...draft, startupMode: String(startupMode) })}
-              options={[
-                ["resolvers", "Full scan"],
-                ["logs", "From logs"],
-                ["ask", "Ask"],
-              ]}
-            />
-          )}
           {normalizeImportType(draft.importType) !== "cottendns" && normalizeImportType(draft.importType) !== "soar" && <SelectField
             label="Log level"
             value={draft.logLevel}
@@ -4788,17 +4776,17 @@ function SettingsFields({
             <NumberField label="Public proxy port" value={draft.listenPort} onChange={(listenPort) => onDraft({ ...draft, listenPort })} />
           </SettingsFieldSet>
 
-          {!isCottenDNS && <SettingsFieldSet legend={draft.importType === "soar" ? "Soar upstream" : "MasterDNS/StormDNS upstream"}>
+          {!isCottenDNS && <SettingsFieldSet legend={draft.importType === "soar" ? "Soar upstream" : "MasterDNS upstream"}>
             <TextField
               label="Internal DNS engine listen IP"
-              value={draft.stormDnsListenIp}
-              onChange={(stormDnsListenIp) => onDraft({ ...draft, stormDnsListenIp })}
+              value={draft.masterDnsListenIp}
+              onChange={(masterDnsListenIp) => onDraft({ ...draft, masterDnsListenIp })}
               description="Internal listener used behind Xray."
             />
             <NumberField
               label="Internal DNS engine listen port"
-              value={draft.stormDnsListenPort}
-              onChange={(stormDnsListenPort) => onDraft({ ...draft, stormDnsListenPort })}
+              value={draft.masterDnsListenPort}
+              onChange={(masterDnsListenPort) => onDraft({ ...draft, masterDnsListenPort })}
             />
           </SettingsFieldSet>}
 
@@ -4811,7 +4799,6 @@ function SettingsFields({
               </>
             )}
             {draft.importType !== "soar" && <>
-            <NumberField label="Local handshake timeout" value={draft.localHandshakeTimeoutSeconds} step="0.1" onChange={(localHandshakeTimeoutSeconds) => onDraft({ ...draft, localHandshakeTimeoutSeconds })} />
             <NumberField label="UDP associate timeout" value={draft.socksUdpAssociateReadTimeoutSeconds} step="0.1" onChange={(socksUdpAssociateReadTimeoutSeconds) => onDraft({ ...draft, socksUdpAssociateReadTimeoutSeconds })} />
             </>}
           </SettingsFieldSet>}
@@ -4837,7 +4824,6 @@ function SettingsFields({
               [8, "Least Loss Top Round Robin"],
             ]}
           />
-          <NumberField label="Resolver UDP pool size" value={draft.resolverUdpConnectionPoolSize} onChange={(resolverUdpConnectionPoolSize) => onDraft({ ...draft, resolverUdpConnectionPoolSize })} />
         </SettingsFieldSet>
       );
     case "traffic":
@@ -4906,7 +4892,7 @@ function SettingsFields({
               <ToggleField
                 label="Legacy server compatibility"
                 checked={draft.legacyDownstream}
-                description="Only for a Master/Storm server that has not been updated to the encrypted-downstream protocol (all resolvers rejected with UPLOAD_MTU 0). Replies are then unauthenticated; update the server and turn this off."
+                description="Only for a Master server that has not been updated to the encrypted-downstream protocol (all resolvers rejected with UPLOAD_MTU 0). Replies are then unauthenticated; update the server and turn this off."
                 onChange={(legacyDownstream) => onDraft({ ...draft, legacyDownstream })}
               />
               <ToggleField
@@ -4923,13 +4909,6 @@ function SettingsFields({
               />
             </>
           )}
-          {!masterMTU && (
-            <>
-              <NumberField label="Log test retries" value={draft.mtuTestRetriesLogs} onChange={(mtuTestRetriesLogs) => onDraft({ ...draft, mtuTestRetriesLogs })} />
-              <NumberField label="Log test timeout" value={draft.mtuTestTimeoutLogs} step="0.1" onChange={(mtuTestTimeoutLogs) => onDraft({ ...draft, mtuTestTimeoutLogs })} />
-              <NumberField label="Log test parallelism" value={draft.mtuTestParallelismLogs} onChange={(mtuTestParallelismLogs) => onDraft({ ...draft, mtuTestParallelismLogs })} />
-            </>
-          )}
         </SettingsFieldSet>
       );
     case "performance":
@@ -4937,9 +4916,7 @@ function SettingsFields({
         <SettingsFieldSet legend="Performance">
           <NumberField label="RX/TX workers" value={draft.rxTxWorkers} onChange={(rxTxWorkers) => onDraft({ ...draft, rxTxWorkers })} />
           <NumberField label="Tunnel process workers" value={draft.tunnelProcessWorkers} onChange={(tunnelProcessWorkers) => onDraft({ ...draft, tunnelProcessWorkers })} />
-          <NumberField label="TX channel size" value={draft.txChannelSize} onChange={(txChannelSize) => onDraft({ ...draft, txChannelSize })} />
           <NumberField label="RX channel size" value={draft.rxChannelSize} onChange={(rxChannelSize) => onDraft({ ...draft, rxChannelSize })} />
-          <NumberField label="Max active streams" value={draft.maxActiveStreams} onChange={(maxActiveStreams) => onDraft({ ...draft, maxActiveStreams })} />
         </SettingsFieldSet>
       );
     case "reliability":
@@ -4947,9 +4924,6 @@ function SettingsFields({
         <SettingsFieldSet legend="Reliability">
           <NumberField label="Tunnel packet timeout" value={draft.tunnelPacketTimeoutSeconds} step="0.1" onChange={(tunnelPacketTimeoutSeconds) => onDraft({ ...draft, tunnelPacketTimeoutSeconds })} />
           <NumberField label="Dispatcher idle poll interval" value={draft.dispatcherIdlePollIntervalSeconds} step="0.001" onChange={(dispatcherIdlePollIntervalSeconds) => onDraft({ ...draft, dispatcherIdlePollIntervalSeconds })} />
-          <NumberField label="Stream queue capacity" value={draft.streamQueueInitialCapacity} onChange={(streamQueueInitialCapacity) => onDraft({ ...draft, streamQueueInitialCapacity })} />
-          <NumberField label="Orphan queue capacity" value={draft.orphanQueueInitialCapacity} onChange={(orphanQueueInitialCapacity) => onDraft({ ...draft, orphanQueueInitialCapacity })} />
-          <NumberField label="DNS fragment capacity" value={draft.dnsResponseFragmentStoreCapacity} onChange={(dnsResponseFragmentStoreCapacity) => onDraft({ ...draft, dnsResponseFragmentStoreCapacity })} />
           <NumberField label="Terminal stream retention" value={draft.clientTerminalStreamRetentionSeconds} step="0.1" onChange={(clientTerminalStreamRetentionSeconds) => onDraft({ ...draft, clientTerminalStreamRetentionSeconds })} />
           <NumberField label="Cancelled setup retention" value={draft.clientCancelledSetupRetentionSeconds} step="0.1" onChange={(clientCancelledSetupRetentionSeconds) => onDraft({ ...draft, clientCancelledSetupRetentionSeconds })} />
           <NumberField label="Retry base" value={draft.sessionInitRetryBaseSeconds} step="0.1" onChange={(sessionInitRetryBaseSeconds) => onDraft({ ...draft, sessionInitRetryBaseSeconds })} />
@@ -4959,9 +4933,6 @@ function SettingsFields({
           <NumberField label="Busy retry interval" value={draft.sessionInitBusyRetryIntervalSeconds} step="0.1" onChange={(sessionInitBusyRetryIntervalSeconds) => onDraft({ ...draft, sessionInitBusyRetryIntervalSeconds })} />
           {normalizeImportType(draft.importType) === "masterdns" && (
             <NumberField label="Session init racing count" value={draft.sessionInitRacingCount} onChange={(sessionInitRacingCount) => onDraft({ ...draft, sessionInitRacingCount })} />
-          )}
-          {normalizeImportType(draft.importType) === "stormdns" && (
-            <NumberField label="Ping watchdog" value={draft.pingWatchdogSeconds} onChange={(pingWatchdogSeconds) => onDraft({ ...draft, pingWatchdogSeconds })} />
           )}
         </SettingsFieldSet>
       );
@@ -6375,7 +6346,7 @@ function LogsPage({
     ? runtimeLogs.filter((line) => line.toLowerCase().includes(normalizedQuery))
     : runtimeLogs;
   const title = "DNS Engine Diagnostics";
-  const description = "MasterDNS, StormDNS, and CottenDNS runtime diagnostics.";
+  const description = "MasterDNS and CottenDNS runtime diagnostics.";
   const pageRuntimeActive = normalizeRuntimeType(runtime.runtimeType) === "masterdns";
   const pageStatus = pageRuntimeActive ? runtime.status : "disconnected";
 

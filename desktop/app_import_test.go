@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"whitedns-desktop/internal/cottendns"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
-	"whitedns-desktop/internal/storm"
 )
 
 func TestCottenDNSImportSelectsMatchingSettingsAndScannerEngine(t *testing.T) {
@@ -70,8 +70,8 @@ func TestImportConnectionProfilesAddsProfilesAndPersists(t *testing.T) {
 		store: store,
 		state: model.DefaultAppState(),
 	}
-	rawText := testStormDNSImportLink(t, "First", "one.example.com", "key-1") + "\n" +
-		testStormDNSImportLink(t, "Second", "two.example.com", "key-2")
+	rawText := testLegacyImportLink(t, "First", "one.example.com", "key-1") + "\n" +
+		testLegacyImportLink(t, "Second", "two.example.com", "key-2")
 
 	result, err := app.ImportConnectionProfiles(rawText, model.ImportTypeMasterDNS)
 	if err != nil {
@@ -168,7 +168,7 @@ func TestImportConnectionProfilesWhileRuntimeActiveDoesNotSelectImportedProfile(
 	for _, status := range []string{model.RuntimeConnecting, model.RuntimeConnected} {
 		t.Run(status, func(t *testing.T) {
 			app := testConnectionLockedApp(t, status)
-			rawText := testStormDNSImportLink(t, "Imported while active", "imported.example.com", "import-key")
+			rawText := testLegacyImportLink(t, "Imported while active", "imported.example.com", "import-key")
 
 			result, err := app.ImportConnectionProfiles(rawText, model.ImportTypeMasterDNS)
 			if err != nil {
@@ -431,7 +431,7 @@ func TestImportResolverProfileFileKeepsLargeListFileBacked(t *testing.T) {
 		t.Fatalf("expected managed resolver file: %v", err)
 	}
 
-	cfg, err := storm.BuildLaunchConfig(result.State)
+	cfg, err := engineconfig.BuildLaunchConfig(result.State)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,14 +500,6 @@ func TestStoreLoadMigratesLegacyLargeInlineResolverProfile(t *testing.T) {
 	}
 	if strings.Contains(string(rawState), "10.0.19.136") {
 		t.Fatal("migrated state should not retain inline resolver text")
-	}
-}
-
-func TestBrandDisplayTextRewritesStormDNSOnce(t *testing.T) {
-	got := brandDisplayText("StormDNS Client via MasterDNS/StormDNS")
-	want := "MasterDNS/StormDNS Client via MasterDNS/StormDNS"
-	if got != want {
-		t.Fatalf("unexpected brand text: %q", got)
 	}
 }
 
@@ -609,7 +601,7 @@ func writeLargeResolverFile(t *testing.T, path string, count int) {
 
 func TestConnectionImportsSkipDuplicatesAndPreserveDifferentResolvers(t *testing.T) {
 	app := testConnectionLockedApp(t, model.RuntimeDisconnected)
-	link := testStormDNSImportLink(t, "First", "same.example.org", "test-key")
+	link := testLegacyImportLink(t, "First", "same.example.org", "test-key")
 	result, err := app.ImportConnectionProfiles(link+"\n"+link, "")
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +611,7 @@ func TestConnectionImportsSkipDuplicatesAndPreserveDifferentResolvers(t *testing
 	}
 	selected := result.State.SelectedConnectionProfileID
 	count := len(result.State.ConnectionProfiles)
-	renamed := testStormDNSImportLink(t, "Renamed", "SAME.EXAMPLE.ORG.", "test-key")
+	renamed := testLegacyImportLink(t, "Renamed", "SAME.EXAMPLE.ORG.", "test-key")
 	result, err = app.ImportConnectionProfiles(renamed, "")
 	if err != nil {
 		t.Fatal(err)
@@ -763,7 +755,7 @@ func TestConnectionDuplicateOperationsRollBackOnSaveFailure(t *testing.T) {
 			// A directory cannot be atomically replaced by the state file.
 			app.store = profiles.NewStore(t.TempDir())
 			if operation == "import" {
-				_, err = app.ImportConnectionProfiles(testStormDNSImportLink(t, "New", "new.example.org", "test-key"), "")
+				_, err = app.ImportConnectionProfiles(testLegacyImportLink(t, "New", "new.example.org", "test-key"), "")
 			} else {
 				_, err = app.RemoveDuplicateConnectionProfiles()
 			}
@@ -823,7 +815,7 @@ func TestRemoveSoarDuplicatesComparesManagedResolverFiles(t *testing.T) {
 	}
 }
 
-func testStormDNSImportLink(t *testing.T, name, domain, key string) string {
+func testLegacyImportLink(t *testing.T, name, domain, key string) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
 		"schema":  "whitedns.profile",

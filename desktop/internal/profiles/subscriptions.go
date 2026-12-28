@@ -107,7 +107,7 @@ func ParseSubscription(address, body string, headers http.Header, allowHTTP bool
 	}
 	body = strings.TrimPrefix(strings.TrimSpace(body), "\ufeff")
 	if !strings.Contains(strings.SplitN(body, "\n", 2)[0], "://") {
-		decoded, err := decodeStormDNSProfile(strings.Join(strings.Fields(body), ""))
+		decoded, err := decodeConnectionProfile(strings.Join(strings.Fields(body), ""))
 		if err != nil {
 			return SubscriptionDocument{}, fmt.Errorf("subscription must contain supported profile links or a base64 list")
 		}
@@ -121,7 +121,7 @@ func ParseSubscription(address, body string, headers http.Header, allowHTTP bool
 		if line == "" {
 			continue
 		}
-		match := stormDNSProfileURLPattern.FindStringSubmatch(line)
+		match := connectionProfileURLPattern.FindStringSubmatch(line)
 		if match == nil || match[0] != line {
 			return SubscriptionDocument{}, fmt.Errorf("subscription contains an unsupported or incomplete profile")
 		}

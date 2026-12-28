@@ -1,6 +1,6 @@
 # WhiteDNS Desktop
 
-Wails v2 desktop client for running the MasterDNS/StormDNS, CottenDNS or Soar Go client behind a managed Xray local proxy. Xray is an internal traffic bridge, not a DNS tunnel engine or a replacement for the selected engine.
+Wails v2 desktop client for running the MasterDNS, CottenDNS or Soar Go client behind a managed Xray local proxy. Xray is an internal traffic bridge, not a DNS tunnel engine or a replacement for the selected engine.
 
 ## Release notes
 
@@ -38,7 +38,7 @@ The public proxy is always served by Xray-core pinned to `v26.3.27`. During pack
 
 Runtime profile data is stored under the platform user config directory in `WhiteDNS Desktop/state.json`. Only one instance runs at a time.
 
-**Connected means verified.** For every engine (MasterDNS/StormDNS, CottenDNS and Soar) the app stays in *Connecting* until real traffic has crossed the tunnel — an HTTPS `generate_204` probe through the engine's local SOCKS inbound, or CottenDNS's verified tunnel-ready signal. A listening local proxy port alone never shows *Connected*, and profile tests only report OK after the same verification.
+**Connected means verified.** For every engine (MasterDNS, CottenDNS and Soar) the app stays in *Connecting* until real traffic has crossed the tunnel — an HTTPS `generate_204` probe through the engine's local SOCKS inbound, or CottenDNS's verified tunnel-ready signal. A listening local proxy port alone never shows *Connected*, and profile tests only report OK after the same verification.
 
 **Logs and backups.** Runtime logs shown in the app and saved through *Save runtime logs* have encryption keys, passwords, tokens and endpoints redacted. Engine log files are off by default (`LOG_TO_FILE`, configurable per settings profile) and old log files are pruned automatically. Full backups are **plaintext** JSON containing keys and passwords — store them encrypted.
 

@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 const connectionProfileTestTimeout = 75 * time.Second
@@ -49,7 +49,7 @@ func (a *App) TestConnectionProfile(profile model.ConnectionProfile, trustedReso
 	ctx, cancel := context.WithTimeout(context.Background(), connectionProfileTestTimeout)
 	defer cancel()
 
-	settings, ok := storm.SelectedSettings(baseState)
+	settings, ok := engineconfig.SelectedSettings(baseState)
 	if !ok {
 		settings = model.DefaultSettingsProfile()
 	}
@@ -213,10 +213,10 @@ func stateWithConnectionTestProfile(state model.AppState, profile model.Connecti
 	return state
 }
 
-func buildConnectionTestLaunchConfig(state model.AppState, settings model.SettingsProfile, resolvers []string, skipInitialMTU bool) (storm.LaunchConfig, error) {
+func buildConnectionTestLaunchConfig(state model.AppState, settings model.SettingsProfile, resolvers []string, skipInitialMTU bool) (engineconfig.LaunchConfig, error) {
 	tempSettings, err := temporaryParallelSettings(settings)
 	if err != nil {
-		return storm.LaunchConfig{}, err
+		return engineconfig.LaunchConfig{}, err
 	}
 	if len(resolvers) > 0 {
 		state = stateWithParallelResolvers(state, resolvers)
@@ -225,9 +225,9 @@ func buildConnectionTestLaunchConfig(state model.AppState, settings model.Settin
 	// system proxy: force proxy mode like parallel candidates do, whatever
 	// tunnel mode the user has selected for real connections.
 	state.TunnelMode = "proxy"
-	cfg, err := storm.BuildLaunchConfigWithSettings(state, tempSettings)
+	cfg, err := engineconfig.BuildLaunchConfigWithSettings(state, tempSettings)
 	if err != nil {
-		return storm.LaunchConfig{}, err
+		return engineconfig.LaunchConfig{}, err
 	}
 	cfg.SkipInitialMTUScan = skipInitialMTU
 	cfg.SetSystemProxy = false

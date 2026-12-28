@@ -413,26 +413,37 @@ func TestNormalizeV2RaySettingsTunDefaultsAndLegacyMigration(t *testing.T) {
 	}
 }
 
-func TestNormalizeStateKeepsLegacyStormDNSMaxDuplication(t *testing.T) {
+// A settings profile saved for the removed StormDNS engine migrates to
+// MasterDNS on load, including the MasterDNS duplication limits.
+func TestNormalizeStateMigratesLegacyStormDNSSettingsToMasterDNS(t *testing.T) {
 	state := model.DefaultAppState()
-	stormSettings := model.DefaultSettingsProfile()
-	stormSettings.ID = "settings-storm"
-	stormSettings.Name = "StormDNS"
-	stormSettings.ImportType = model.ImportTypeStormDNS
-	stormSettings.UploadDuplication = 90
-	stormSettings.DownloadDuplication = 90
-	state.SettingsProfiles = append(state.SettingsProfiles, stormSettings)
+	legacySettings := model.DefaultSettingsProfile()
+	legacySettings.ID = "settings-legacy"
+	legacySettings.Name = "Legacy"
+	legacySettings.ImportType = "stormdns"
+	legacySettings.UploadDuplication = 90
+	legacySettings.DownloadDuplication = 90
+	state.SettingsProfiles = append(state.SettingsProfiles, legacySettings)
+	state.ConnectionProfiles[0].ImportType = "stormdns"
 
 	normalized := NormalizeState(state)
+	if normalized.ConnectionProfiles[0].ImportType != model.ImportTypeMasterDNS {
+		t.Fatalf("expected legacy connection to migrate to MasterDNS, got %q", normalized.ConnectionProfiles[0].ImportType)
+	}
 	var settings model.SettingsProfile
 	for _, profile := range normalized.SettingsProfiles {
-		if profile.ID == stormSettings.ID {
+		if profile.ID == legacySettings.ID {
 			settings = profile
 			break
 		}
 	}
-	if settings.UploadDuplication != 90 || settings.DownloadDuplication != 90 {
-		t.Fatalf("expected StormDNS max duplication to persist, got upload=%d download=%d", settings.UploadDuplication, settings.DownloadDuplication)
+	if settings.ImportType != model.ImportTypeMasterDNS {
+		t.Fatalf("expected legacy settings to migrate to MasterDNS, got %q", settings.ImportType)
+	}
+	// 90 is outside the MasterDNS ranges, so normalization falls back to
+	// the MasterDNS defaults (1/3) instead of keeping StormDNS values.
+	if settings.UploadDuplication != 1 || settings.DownloadDuplication != 3 {
+		t.Fatalf("expected MasterDNS duplication defaults after migration, got upload=%d download=%d", settings.UploadDuplication, settings.DownloadDuplication)
 	}
 }
 

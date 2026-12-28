@@ -77,7 +77,7 @@ $(error --version requires a value; use `make all -- --version 1.1.4`)
 endif
 endif
 
-.PHONY: help deps frontend-deps tidy dev build build-mac build-windows build-linux build-all all check-linux-builder frontend-build backend-build prepare-package prepare-macos-go-env prepare-embedded-client prepare-embedded-macos-clients prepare-embedded-core prepare-embedded-platform prepare-embedded-platforms prepare-embedded-macos-cores macos-app-bundle validate-version package package-mac package-mac-dmg package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all stage-artifacts archive-artifacts package-helper package-assets test test-backend test-frontend test-masterdns test-stormdns test-cottendns dns-clients masterdns-client masterdns-client-target cottendns-client cottendns-client-target stormdns-client stormdns-client-target stormdns-client-darwin-amd64 stormdns-client-darwin-arm64 stormdns-client-windows-amd64 stormdns-client-linux-amd64 xray-core xray-core-all xray-core-target singbox-core singbox-core-all singbox-core-target clean --version
+.PHONY: help deps frontend-deps tidy dev build build-mac build-windows build-linux build-all all check-linux-builder frontend-build backend-build prepare-package prepare-macos-go-env prepare-embedded-client prepare-embedded-macos-clients prepare-embedded-core prepare-embedded-platform prepare-embedded-platforms prepare-embedded-macos-cores macos-app-bundle validate-version package package-mac package-mac-dmg package-windows package-linux package-linux-distros package-linux-all-docker package-linux-fedora-rpm-docker package-all stage-artifacts archive-artifacts package-helper package-assets test test-backend test-frontend test-masterdns test-cottendns dns-clients masterdns-client masterdns-client-target cottendns-client cottendns-client-target masterdns-client-darwin-amd64 masterdns-client-darwin-arm64 masterdns-client-windows-amd64 masterdns-client-linux-amd64 xray-core xray-core-all xray-core-target singbox-core singbox-core-all singbox-core-target clean --version
 ifneq ($(VERSION_FROM_ARGS),)
 .PHONY: $(VERSION_FROM_ARGS)
 endif
@@ -533,7 +533,6 @@ package-assets:
 	cp ../CottenDNS/THIRD_PARTY_NOTICES.md build/bin/licenses/CottenMax-THIRD-PARTY-NOTICES.md
 	cp ../CottenDNS/internal/cottenmax/engine/NOTICE.cottendns.txt build/bin/licenses/CottenMax-CHANGES.txt
 	cp ../CottenDNS/internal/cottenmax/engine/data/THIRD_PARTY.md build/bin/licenses/CottenMax-DATA-NOTICES.md
-	cp ../StormDNS/LICENSE build/bin/licenses/StormDNS-LICENSE.txt
 	cp "$$(go env GOROOT)/LICENSE" build/bin/licenses/Go-LICENSE.txt
 	@set -e; for module in golang.org/x/crypto golang.org/x/sys; do \
 		(cd ../Soar && { GOPROXY=off go mod download "$$module" 2>/dev/null || go mod download "$$module"; }); \
@@ -558,35 +557,28 @@ test-frontend:
 test-masterdns:
 	cd $(MASTERDNS_DIR) && go test ./...
 
-test-stormdns:
-	cd $(ROOT_DIR)/StormDNS && go test ./...
 
 test-cottendns:
 	cd $(COTTENDNS_DIR) && go test ./...
 
 dns-clients: masterdns-client cottendns-client soar-client
 
-masterdns-client: stormdns-client
-
-stormdns-client:
+masterdns-client:
 	$(MAKE) prepare-embedded-client TARGET_GOOS=$(GOOS_VALUE) TARGET_GOARCH=$(GOARCH_VALUE)
 
-stormdns-client-darwin-amd64:
-	$(MAKE) stormdns-client-target TARGET_GOOS=darwin TARGET_GOARCH=amd64
+masterdns-client-darwin-amd64:
+	$(MAKE) masterdns-client-target TARGET_GOOS=darwin TARGET_GOARCH=amd64
 
-stormdns-client-darwin-arm64:
-	$(MAKE) stormdns-client-target TARGET_GOOS=darwin TARGET_GOARCH=arm64
+masterdns-client-darwin-arm64:
+	$(MAKE) masterdns-client-target TARGET_GOOS=darwin TARGET_GOARCH=arm64
 
-stormdns-client-windows-amd64:
-	$(MAKE) stormdns-client-target TARGET_GOOS=windows TARGET_GOARCH=amd64
+masterdns-client-windows-amd64:
+	$(MAKE) masterdns-client-target TARGET_GOOS=windows TARGET_GOARCH=amd64
 
-stormdns-client-linux-amd64:
-	$(MAKE) stormdns-client-target TARGET_GOOS=linux TARGET_GOARCH=amd64
+masterdns-client-linux-amd64:
+	$(MAKE) masterdns-client-target TARGET_GOOS=linux TARGET_GOARCH=amd64
 
 masterdns-client-target:
-	$(MAKE) stormdns-client-target TARGET_GOOS="$(TARGET_GOOS)" TARGET_GOARCH="$(TARGET_GOARCH)"
-
-stormdns-client-target:
 	@set -e; \
 	if [ -z "$(TARGET_GOOS)" ] || [ -z "$(TARGET_GOARCH)" ]; then \
 		printf 'TARGET_GOOS and TARGET_GOARCH are required\n' >&2; \

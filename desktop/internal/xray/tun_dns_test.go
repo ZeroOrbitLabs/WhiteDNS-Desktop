@@ -114,7 +114,7 @@ func TestBundledTunDNSUsesTCPAndCachesAnswers(t *testing.T) {
 	port := udp.LocalAddr().(*net.UDPAddr).Port
 	udp.Close()
 	settings := model.DefaultSoarSettingsProfile()
-	settings.StormDNSListenPort = socks.Addr().(*net.TCPAddr).Port
+	settings.MasterDNSListenPort = socks.Addr().(*net.TCPAddr).Port
 	raw, err := RenderDNSConfigWithTun(settings)
 	if err != nil {
 		t.Fatal(err)

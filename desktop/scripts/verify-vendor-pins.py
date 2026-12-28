@@ -51,7 +51,7 @@ def tree_hash(directory):
 
 
 pins = {}
-for name in ("cottendns", "masterdns", "stormdns", "soar", "xray"):
+for name in ("cottendns", "masterdns", "soar", "xray"):
     path = repo / "vendor" / f"{name}.json"
     try:
         pins[name] = json.loads(path.read_text(encoding="utf-8"))
@@ -59,7 +59,7 @@ for name in ("cottendns", "masterdns", "stormdns", "soar", "xray"):
         problems.append(f"vendor/{name}.json is not valid JSON: {error}")
         pins[name] = {}
 
-for name in ("cottendns", "masterdns", "stormdns", "soar"):
+for name in ("cottendns", "masterdns", "soar"):
     pin = pins[name]
     directory = pin.get("directory", "")
     if not directory or not (repo / directory).is_dir():
@@ -138,12 +138,12 @@ for target, (asset, archive_hash, core_hash, wintun_hash) in script_targets.item
         problems.append(f"Xray wintun hash for {target} disagrees between vendor/xray.json and install-xray-core.sh")
 
 if "--update-tree-hashes" in sys.argv:
-    unreadable = [name for name in ("cottendns", "masterdns", "stormdns", "soar")
+    unreadable = [name for name in ("cottendns", "masterdns", "soar")
                   if not pins[name].get("directory") or not (repo / pins[name]["directory"]).is_dir()]
     if unreadable:
         raise SystemExit("Refusing to update tree hashes; unreadable pins: " + ", ".join(unreadable))
     computed = {name: tree_hash(pins[name]["directory"])
-                for name in ("cottendns", "masterdns", "stormdns", "soar")}
+                for name in ("cottendns", "masterdns", "soar")}
     if not problems:
         for name, digest in computed.items():
             pin = pins[name]
@@ -156,4 +156,4 @@ if "--update-tree-hashes" in sys.argv:
 
 if problems:
     raise SystemExit("Vendor pin verification failed:\n  " + "\n  ".join(problems))
-print("Verified vendor pins: cottendns, masterdns, stormdns, soar, xray")
+print("Verified vendor pins: cottendns, masterdns, soar, xray")

@@ -162,7 +162,7 @@ Maintainer: $maintainer
 Installed-Size: $installed_size
 Depends: ca-certificates, libgtk-3-0t64 | libgtk-3-0, $deb_webkit_dep
 Description: $description
- Managed desktop client for MasterDNS, StormDNS, and CottenDNS.
+ Managed desktop client for MasterDNS and CottenDNS.
 EOF
 
   deb_path="$output_dir/$asset_base.deb"
@@ -201,7 +201,7 @@ Requires: gtk3
 Requires: webkit2gtk4.1
 
 %description
-Managed desktop client for MasterDNS, StormDNS, and CottenDNS.
+Managed desktop client for MasterDNS and CottenDNS.
 
 %prep
 
@@ -337,7 +337,7 @@ if format_enabled appimage; then
   chmod 755 "$appimage_bin_dir/$package_name"
   # License notices must ship inside the AppImage, as in the deb/rpm/arch
   # payloads; THIRD_PARTY_NOTICES.md promises them in release packages.
-  for notice in THIRD_PARTY_NOTICES.md licenses/WhiteDNS-LICENSE.txt licenses/Xray-LICENSE.txt licenses/Wails-LICENSE.txt licenses/Soar-LICENSE.txt licenses/Soar-WHITEDNS-CHANGES.md licenses/Soar-DATA-NOTICES.md licenses/MasterDNS-LICENSE.txt licenses/CottenDNS-LICENSE.txt licenses/CottenMax-Soar-LICENSE.txt licenses/CottenMax-QUIC-GO-LICENSE.txt licenses/CottenMax-QPACK-LICENSE.txt licenses/CottenMax-THIRD-PARTY-NOTICES.md licenses/CottenMax-CHANGES.txt licenses/CottenMax-DATA-NOTICES.md licenses/StormDNS-LICENSE.txt licenses/Go-LICENSE.txt licenses/crypto-LICENSE.txt licenses/sys-LICENSE.txt; do
+  for notice in THIRD_PARTY_NOTICES.md licenses/WhiteDNS-LICENSE.txt licenses/Xray-LICENSE.txt licenses/Wails-LICENSE.txt licenses/Soar-LICENSE.txt licenses/Soar-WHITEDNS-CHANGES.md licenses/Soar-DATA-NOTICES.md licenses/MasterDNS-LICENSE.txt licenses/CottenDNS-LICENSE.txt licenses/CottenMax-Soar-LICENSE.txt licenses/CottenMax-QUIC-GO-LICENSE.txt licenses/CottenMax-QPACK-LICENSE.txt licenses/CottenMax-THIRD-PARTY-NOTICES.md licenses/CottenMax-CHANGES.txt licenses/CottenMax-DATA-NOTICES.md licenses/Go-LICENSE.txt licenses/crypto-LICENSE.txt licenses/sys-LICENSE.txt; do
     if [ ! -s "$source_dir/$notice" ]; then
       printf 'AppImage packaging requires %s in %s (run package-assets/stage-artifacts first)\n' "$notice" "$source_dir" >&2
       exit 1

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
-	"whitedns-desktop/internal/storm"
 )
 
 // Disconnect must cancel validation and finish cleanup before it returns.
@@ -41,7 +41,7 @@ func TestManagerStopDuringXrayValidationDoesNotLeaveProxy(t *testing.T) {
 	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
 	internalPort, publicPort := freePort(t), freePort(t)
 	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), BinaryPath: helper, XrayBinaryPath: binary, TunnelProbe: func(context.Context, string, string, string) error { return nil }, StartTimeout: time.Second, StopTimeout: time.Second, SystemProxyPlatform: "linux", SystemProxyRunner: runner.run}, Callbacks{})
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Settings:          model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: publicPort},
 		MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: internalPort},
 		SetSystemProxy:    true, CoreEnabled: true, CoreProtocol: "socks", PublicListenIP: "127.0.0.1", PublicListenPort: publicPort,
@@ -152,7 +152,7 @@ func TestManagerStopWaitsForInFlightProxyApplication(t *testing.T) {
 	m := NewManager(Options{RuntimeDir: filepath.Join(dir, "runtime"), BinaryPath: helper,
 		XrayBinaryPath: xray, TunnelProbe: func(context.Context, string, string, string) error { return nil }, StartTimeout: time.Second, StopTimeout: time.Second,
 		SystemProxyPlatform: "linux", SystemProxyRunner: proxyRunner}, Callbacks{})
-	cfg := storm.LaunchConfig{
+	cfg := engineconfig.LaunchConfig{
 		Settings:          model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: publicPort},
 		MasterDNSSettings: model.SettingsProfile{ListenIP: "127.0.0.1", ListenPort: internalPort},
 		SetSystemProxy:    true, CoreEnabled: true, CoreProtocol: "socks",

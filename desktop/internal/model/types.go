@@ -1,6 +1,8 @@
 package model
 
 import (
+	"bytes"
+	"encoding/json"
 	"runtime"
 	"strings"
 )
@@ -41,7 +43,6 @@ const (
 	DefaultV2RaySettingsID     = "v2ray-settings-default"
 
 	ImportTypeMasterDNS   = "masterdns"
-	ImportTypeStormDNS    = "stormdns"
 	ImportTypeCottenDNS   = "cottendns"
 	ImportTypeSoar        = "soar"
 	DefaultSoarSettingsID = "settings-soar-preset"
@@ -64,12 +65,14 @@ type Choice[T comparable] struct {
 	Label string `json:"label"`
 }
 
+// NormalizeImportType maps a stored or imported engine name to a supported
+// engine. The removed StormDNS engine ("stormdns") shared the MasterDNS
+// client and protocol, so profiles saved with it migrate to MasterDNS
+// instead of breaking; unknown values fall back to MasterDNS as before.
 func NormalizeImportType(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case ImportTypeSoar:
 		return ImportTypeSoar
-	case ImportTypeStormDNS:
-		return ImportTypeStormDNS
 	case ImportTypeCottenDNS:
 		return ImportTypeCottenDNS
 	default:
@@ -255,8 +258,8 @@ type SettingsProfile struct {
 	SingBoxEnabled                   bool            `json:"singBoxEnabled"`
 	SingBoxInboundType               string          `json:"singBoxInboundType"`
 	SingBoxSetSystemProxy            bool            `json:"singBoxSetSystemProxy"`
-	StormDNSListenIP                 string          `json:"stormDnsListenIp"`
-	StormDNSListenPort               int             `json:"stormDnsListenPort"`
+	MasterDNSListenIP                string          `json:"masterDnsListenIp"`
+	MasterDNSListenPort              int             `json:"masterDnsListenPort"`
 	LocalDNSEnabled                  bool            `json:"localDnsEnabled"`
 	LocalDNSPort                     int             `json:"localDnsPort"`
 	BalancingStrategy                int             `json:"balancingStrategy"`
@@ -287,22 +290,12 @@ type SettingsProfile struct {
 	MTUStartupLossVerifyCandidates   int             `json:"mtuStartupLossVerifyCandidates"`
 	MTURecheckEnabled                bool            `json:"mtuRecheckEnabled"`
 	MTURecheckIntervalMinutes        int             `json:"mtuRecheckIntervalMinutes"`
-	MTUTestRetriesLogs               int             `json:"mtuTestRetriesLogs"`
-	MTUTestTimeoutLogs               float64         `json:"mtuTestTimeoutLogs"`
-	MTUTestParallelismLogs           int             `json:"mtuTestParallelismLogs"`
 	ConnectionStartupMode            string          `json:"connectionStartupMode"`
 	RXTXWorkers                      int             `json:"rxTxWorkers"`
 	TunnelProcessWorkers             int             `json:"tunnelProcessWorkers"`
 	TunnelPacketTimeoutSeconds       float64         `json:"tunnelPacketTimeoutSeconds"`
 	DispatcherIdlePollIntervalSec    float64         `json:"dispatcherIdlePollIntervalSeconds"`
-	TXChannelSize                    int             `json:"txChannelSize"`
 	RXChannelSize                    int             `json:"rxChannelSize"`
-	ResolverUDPConnectionPoolSize    int             `json:"resolverUdpConnectionPoolSize"`
-	StreamQueueInitialCapacity       int             `json:"streamQueueInitialCapacity"`
-	OrphanQueueInitialCapacity       int             `json:"orphanQueueInitialCapacity"`
-	DNSResponseFragmentStoreCapacity int             `json:"dnsResponseFragmentStoreCapacity"`
-	MaxActiveStreams                 int             `json:"maxActiveStreams"`
-	LocalHandshakeTimeoutSeconds     float64         `json:"localHandshakeTimeoutSeconds"`
 	SOCKSUDPAssociateReadTimeoutSec  float64         `json:"socksUdpAssociateReadTimeoutSeconds"`
 	ClientTerminalStreamRetentionSec float64         `json:"clientTerminalStreamRetentionSeconds"`
 	ClientCancelledSetupRetentionSec float64         `json:"clientCancelledSetupRetentionSeconds"`
@@ -312,11 +305,43 @@ type SettingsProfile struct {
 	SessionInitRetryMaxSeconds       float64         `json:"sessionInitRetryMaxSeconds"`
 	SessionInitBusyRetryIntervalSec  float64         `json:"sessionInitBusyRetryIntervalSeconds"`
 	SessionInitRacingCount           int             `json:"sessionInitRacingCount"`
-	StartupMode                      string          `json:"startupMode"`
-	PingWatchdogSeconds              int             `json:"pingWatchdogSeconds"`
 	LogLevel                         string          `json:"logLevel"`
 	LogToFile                        bool            `json:"logToFile"`
 	CottenDNSOptions                 *map[string]any `json:"cottenDnsOptions,omitempty"`
+}
+
+// UnmarshalJSON also accepts the pre-1.4.28 listen fields
+// (stormDnsListenIp/stormDnsListenPort, from when the shared MasterDNS
+// upstream listener was named after the removed StormDNS engine) so saved
+// profiles and backups keep their internal listen address. The current
+// field names win when both are present.
+func (p *SettingsProfile) UnmarshalJSON(raw []byte) error {
+	type settingsProfileAlias SettingsProfile
+	var decoded struct {
+		settingsProfileAlias
+		LegacyListenIP   *string `json:"stormDnsListenIp"`
+		LegacyListenPort *int    `json:"stormDnsListenPort"`
+	}
+	// UseNumber + normalizeJSONNumbers keeps CottenDNSOptions numbers as
+	// int/float64 (as CloneAppState produces) instead of float64/json.Number,
+	// which option validation would drop or miscompare.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*p = SettingsProfile(decoded.settingsProfileAlias)
+	if p.CottenDNSOptions != nil {
+		normalized := normalizeJSONNumbers(*p.CottenDNSOptions).(map[string]any)
+		p.CottenDNSOptions = &normalized
+	}
+	if p.MasterDNSListenIP == "" && decoded.LegacyListenIP != nil {
+		p.MasterDNSListenIP = *decoded.LegacyListenIP
+	}
+	if p.MasterDNSListenPort == 0 && decoded.LegacyListenPort != nil {
+		p.MasterDNSListenPort = *decoded.LegacyListenPort
+	}
+	return nil
 }
 
 type RuntimeStatus struct {
@@ -804,8 +829,8 @@ func DefaultSettingsProfile() SettingsProfile {
 		SOCKSPassword:                    "master_dns_vpn",
 		SingBoxEnabled:                   true,
 		SingBoxInboundType:               "mixed",
-		StormDNSListenIP:                 "127.0.0.1",
-		StormDNSListenPort:               10887,
+		MasterDNSListenIP:                "127.0.0.1",
+		MasterDNSListenPort:              10887,
 		LocalDNSEnabled:                  false,
 		LocalDNSPort:                     53,
 		BalancingStrategy:                3,
@@ -833,22 +858,12 @@ func DefaultSettingsProfile() SettingsProfile {
 		MTUStartupLossVerifyCandidates:   3,
 		MTURecheckEnabled:                false,
 		MTURecheckIntervalMinutes:        5,
-		MTUTestRetriesLogs:               5,
-		MTUTestTimeoutLogs:               2.5,
-		MTUTestParallelismLogs:           32,
 		ConnectionStartupMode:            ConnectionStartupModeStandard,
 		RXTXWorkers:                      4,
 		TunnelProcessWorkers:             4,
 		TunnelPacketTimeoutSeconds:       10.0,
 		DispatcherIdlePollIntervalSec:    0.020,
-		TXChannelSize:                    2048,
 		RXChannelSize:                    2048,
-		ResolverUDPConnectionPoolSize:    64,
-		StreamQueueInitialCapacity:       128,
-		OrphanQueueInitialCapacity:       32,
-		DNSResponseFragmentStoreCapacity: 256,
-		MaxActiveStreams:                 2048,
-		LocalHandshakeTimeoutSeconds:     5.0,
 		SOCKSUDPAssociateReadTimeoutSec:  30.0,
 		ClientTerminalStreamRetentionSec: 45.0,
 		ClientCancelledSetupRetentionSec: 120.0,
@@ -858,8 +873,6 @@ func DefaultSettingsProfile() SettingsProfile {
 		SessionInitRetryMaxSeconds:       60.0,
 		SessionInitBusyRetryIntervalSec:  60.0,
 		SessionInitRacingCount:           3,
-		StartupMode:                      "resolvers",
-		PingWatchdogSeconds:              300,
 		LogLevel:                         "WARN",
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"whitedns-desktop/internal/model"
 )
 
-func TestRenderConfigCreatesMixedInboundToStormDNS(t *testing.T) {
+func TestRenderConfigCreatesMixedInboundToMasterDNS(t *testing.T) {
 	settings := model.DefaultSettingsProfile()
 	settings.SingBoxInboundType = "mixed"
 	settings.SingBoxSetSystemProxy = true
@@ -43,8 +43,8 @@ func TestRenderConfigCreatesMixedInboundToStormDNS(t *testing.T) {
 func TestMasterDNSSettingsUsesInternalPort(t *testing.T) {
 	settings := model.DefaultSettingsProfile()
 	masterSettings := MasterDNSSettings(settings)
-	if masterSettings.ListenPort != settings.StormDNSListenPort {
-		t.Fatalf("expected MasterDNS port %d, got %d", settings.StormDNSListenPort, masterSettings.ListenPort)
+	if masterSettings.ListenPort != settings.MasterDNSListenPort {
+		t.Fatalf("expected MasterDNS port %d, got %d", settings.MasterDNSListenPort, masterSettings.ListenPort)
 	}
 }
 

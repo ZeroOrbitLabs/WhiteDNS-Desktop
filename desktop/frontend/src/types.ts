@@ -16,7 +16,7 @@ export interface ConnectionProfile {
   resolverProfileId: string;
 }
 
-export type ImportType = "masterdns" | "stormdns" | "cottendns" | "soar";
+export type ImportType = "masterdns" | "cottendns" | "soar";
 
 export type CottenDNSOptionValue = string | number | boolean | string[];
 
@@ -190,8 +190,8 @@ export interface SettingsProfile {
   singBoxEnabled: boolean;
   singBoxInboundType: string;
   singBoxSetSystemProxy: boolean;
-  stormDnsListenIp: string;
-  stormDnsListenPort: number;
+  masterDnsListenIp: string;
+  masterDnsListenPort: number;
   localDnsEnabled: boolean;
   localDnsPort: number;
   balancingStrategy: number;
@@ -213,9 +213,6 @@ export interface SettingsProfile {
   mtuStartupLossVerifyCandidates: number;
   mtuRecheckEnabled: boolean;
   mtuRecheckIntervalMinutes: number;
-  mtuTestRetriesLogs: number;
-  mtuTestTimeoutLogs: number;
-  mtuTestParallelismLogs: number;
   connectionStartupMode: string;
   autoRemoveLowMtuServers: boolean;
   legacyDownstream: boolean;
@@ -231,14 +228,7 @@ export interface SettingsProfile {
   tunnelProcessWorkers: number;
   tunnelPacketTimeoutSeconds: number;
   dispatcherIdlePollIntervalSeconds: number;
-  txChannelSize: number;
   rxChannelSize: number;
-  resolverUdpConnectionPoolSize: number;
-  streamQueueInitialCapacity: number;
-  orphanQueueInitialCapacity: number;
-  dnsResponseFragmentStoreCapacity: number;
-  maxActiveStreams: number;
-  localHandshakeTimeoutSeconds: number;
   socksUdpAssociateReadTimeoutSeconds: number;
   clientTerminalStreamRetentionSeconds: number;
   clientCancelledSetupRetentionSeconds: number;
@@ -247,8 +237,6 @@ export interface SettingsProfile {
   sessionInitRetryLinearAfter: number;
   sessionInitRetryMaxSeconds: number;
   sessionInitBusyRetryIntervalSeconds: number;
-  startupMode: string;
-  pingWatchdogSeconds: number;
   logLevel: string;
   logToFile: boolean;
   cottenDnsOptions: Record<string, CottenDNSOptionValue>;

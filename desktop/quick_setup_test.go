@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
-	"whitedns-desktop/internal/storm"
 )
 
 func quickSetupApp(t *testing.T) *App {
@@ -38,7 +38,7 @@ func TestSharedResolversSurviveImportsSelectionAndReload(t *testing.T) {
 	if len(app.state.ResolverProfiles) != len(state.ResolverProfiles) {
 		t.Fatal("saving again created a duplicate")
 	}
-	imported, err := app.ImportConnectionProfiles(testStormDNSImportLink(t, "Imported", "two.example.org", "key-two"), "")
+	imported, err := app.ImportConnectionProfiles(testLegacyImportLink(t, "Imported", "two.example.org", "key-two"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestSharedResolversSurviveImportsSelectionAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storm.BuildLaunchConfig(loaded)
+	cfg, err := engineconfig.BuildLaunchConfig(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestSharedResolversSurviveImportsSelectionAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err = storm.BuildLaunchConfig(state)
+	cfg, err = engineconfig.BuildLaunchConfig(state)
 	if err != nil || cfg.Resolvers != "9.9.9.9" {
 		t.Fatalf("per-connection resolver not restored: %v, %q", err, cfg.Resolvers)
 	}
@@ -135,7 +135,7 @@ func TestTunnelModesOverridePresetsAndPersist(t *testing.T) {
 		// A saved or auto-selected preset must not override the dashboard choice.
 		settings := model.DefaultSettingsProfile()
 		settings.SingBoxSetSystemProxy = mode != "vpn"
-		cfg, err := storm.BuildLaunchConfigWithSettings(state, settings)
+		cfg, err := engineconfig.BuildLaunchConfigWithSettings(state, settings)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +194,7 @@ func TestSharedResolversOverrideSoarBootstrapImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storm.BuildLaunchConfig(imported.State)
+	cfg, err := engineconfig.BuildLaunchConfig(imported.State)
 	if err != nil || cfg.Resolvers != "1.1.1.1" {
 		t.Fatalf("bootstrap resolver replaced shared selection: %v, %q", err, cfg.Resolvers)
 	}
@@ -202,7 +202,7 @@ func TestSharedResolversOverrideSoarBootstrapImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err = storm.BuildLaunchConfig(next)
+	cfg, err = engineconfig.BuildLaunchConfig(next)
 	if err != nil || cfg.Resolvers != "8.8.8.8" {
 		t.Fatalf("bootstrap resolver not restored: %v, %q", err, cfg.Resolvers)
 	}
@@ -231,7 +231,7 @@ func TestGlobalResolverFileImportCopiesAndPinsWithoutChangingConnections(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storm.BuildLaunchConfig(loaded)
+	cfg, err := engineconfig.BuildLaunchConfig(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestGlobalResolverFileImportCopiesAndPinsWithoutChangingConnections(t *test
 	if _, err := app.SetGlobalResolverProfile(""); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err = storm.BuildLaunchConfig(app.state)
+	cfg, err = engineconfig.BuildLaunchConfig(app.state)
 	if err != nil || cfg.Resolvers != "9.9.9.9" {
 		t.Fatal("turning off file override did not restore the previous resolver")
 	}

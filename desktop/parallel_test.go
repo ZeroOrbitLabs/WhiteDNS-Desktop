@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 type fakeParallelRuntimeManager struct {
-	start func(context.Context, storm.LaunchConfig) error
+	start func(context.Context, engineconfig.LaunchConfig) error
 	stop  func() error
 }
 
@@ -40,7 +40,7 @@ func TestParallelCandidatesNeverChangeSystemProxyOrTunRoutes(t *testing.T) {
 	}
 }
 
-func (m fakeParallelRuntimeManager) Start(ctx context.Context, cfg storm.LaunchConfig) error {
+func (m fakeParallelRuntimeManager) Start(ctx context.Context, cfg engineconfig.LaunchConfig) error {
 	if m.start != nil {
 		return m.start(ctx, cfg)
 	}
@@ -231,7 +231,7 @@ func TestFindParallelTestResolversRunsSingleDiscoveryAndStopsAfterTarget(t *test
 		},
 		runtimeManagerFactory: func(_ string, callbacks runtimemgr.Callbacks) parallelRuntimeManager {
 			return fakeParallelRuntimeManager{
-				start: func(ctx context.Context, cfg storm.LaunchConfig) error {
+				start: func(ctx context.Context, cfg engineconfig.LaunchConfig) error {
 					atomic.AddInt64(&starts, 1)
 					discoveryResolvers = cfg.Resolvers
 					callbacks.OnResolverState(model.ResolverRuntimeState{
@@ -279,7 +279,7 @@ func TestFindParallelTestResolversProceedsWithOneWhenScanCompletes(t *testing.T)
 		},
 		runtimeManagerFactory: func(_ string, callbacks runtimemgr.Callbacks) parallelRuntimeManager {
 			return fakeParallelRuntimeManager{
-				start: func(ctx context.Context, _ storm.LaunchConfig) error {
+				start: func(ctx context.Context, _ engineconfig.LaunchConfig) error {
 					callbacks.OnResolverState(model.ResolverRuntimeState{
 						ValidResolvers: []string{"1.1.1.1"},
 						ValidCount:     1,
@@ -322,7 +322,7 @@ func TestFindParallelTestResolversHasNoInternalTimeout(t *testing.T) {
 		},
 		runtimeManagerFactory: func(_ string, _ runtimemgr.Callbacks) parallelRuntimeManager {
 			return fakeParallelRuntimeManager{
-				start: func(ctx context.Context, _ storm.LaunchConfig) error {
+				start: func(ctx context.Context, _ engineconfig.LaunchConfig) error {
 					close(started)
 					<-ctx.Done()
 					return ctx.Err()
@@ -373,7 +373,7 @@ func TestRunParallelCandidateHasNoInternalTimeoutAndCancels(t *testing.T) {
 		state: state,
 		runtimeManagerFactory: func(_ string, _ runtimemgr.Callbacks) parallelRuntimeManager {
 			return fakeParallelRuntimeManager{
-				start: func(ctx context.Context, _ storm.LaunchConfig) error {
+				start: func(ctx context.Context, _ engineconfig.LaunchConfig) error {
 					close(started)
 					<-ctx.Done()
 					return ctx.Err()

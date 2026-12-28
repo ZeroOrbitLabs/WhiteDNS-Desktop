@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
-	"whitedns-desktop/internal/storm"
 )
 
 func TestReorderConnectionProfilesPersistsOrderAndKeepsDefaultProtected(t *testing.T) {
@@ -172,7 +172,7 @@ func TestSaveCottenDNSPresetAppliesToSelectedConnectionAndPersists(t *testing.T)
 			if saved.ListenPort != 12000 || saved.CottenDNSOptions == nil || (*saved.CottenDNSOptions)["CONFIG_PRESET"] != "survival" || (*saved.CottenDNSOptions)["LISTEN_PORT"] != 19000 {
 				t.Fatalf("CottenDNS changes did not persist: %#v", saved)
 			}
-			cfg, buildErr := storm.BuildLaunchConfig(loaded)
+			cfg, buildErr := engineconfig.BuildLaunchConfig(loaded)
 			if buildErr != nil {
 				t.Fatal(buildErr)
 			}

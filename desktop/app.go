@@ -16,12 +16,12 @@ import (
 
 	"whitedns-desktop/internal/appdata"
 	"whitedns-desktop/internal/cottendns"
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/firewall"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	"whitedns-desktop/internal/resolver"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 )
 
 type firewallChecker func(context.Context) model.FirewallStatus
@@ -668,11 +668,11 @@ func (a *App) ImportSettingsProfileToml(rawText, suggestedName string, importTyp
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	profile, err := storm.ParseSettingsProfileTOML(rawText, suggestedName, importType)
+	profile, err := engineconfig.ParseSettingsProfileTOML(rawText, suggestedName, importType)
 	if err != nil {
 		return model.CloneAppState(a.state), err
 	}
-	if warnings := storm.SettingsImportWarnings(profile); len(warnings) > 0 && !confirmUnsafe {
+	if warnings := engineconfig.SettingsImportWarnings(profile); len(warnings) > 0 && !confirmUnsafe {
 		return model.CloneAppState(a.state), fmt.Errorf("UNSAFE_IMPORT_CONFIRMATION_REQUIRED: %s Confirm explicitly to import anyway, or correct the settings listed above.", strings.Join(warnings, " "))
 	}
 
@@ -880,17 +880,17 @@ func (a *App) startConnectionWithSettingsOptions(ctx context.Context, overrideSe
 	if len(resolvers) > 0 {
 		configState = stateWithParallelResolvers(configState, resolvers)
 	}
-	var cfg storm.LaunchConfig
+	var cfg engineconfig.LaunchConfig
 	var err error
 	if overrideSettings != nil {
-		cfg, err = storm.BuildLaunchConfigWithSettings(configState, *overrideSettings)
+		cfg, err = engineconfig.BuildLaunchConfigWithSettings(configState, *overrideSettings)
 	} else {
-		cfg, err = storm.BuildLaunchConfig(configState)
+		cfg, err = engineconfig.BuildLaunchConfig(configState)
 	}
 	if err != nil {
 		a.state.Runtime.Status = model.RuntimeFailed
 		a.state.Runtime.RuntimeType = model.RuntimeTypeMasterDNS
-		message := brandDisplayText(err.Error())
+		message := err.Error()
 		a.state.Runtime.Message = message
 		a.state.Runtime.ActiveConnectionID = ""
 		a.state.Runtime.ListenIP = ""
@@ -1006,7 +1006,7 @@ func (a *App) ExportClientToml() (string, error) {
 	a.mu.Lock()
 	state := model.CloneAppState(a.state)
 	a.mu.Unlock()
-	settings, ok := storm.SelectedSettings(state)
+	settings, ok := engineconfig.SelectedSettings(state)
 	if !ok {
 		return "", fmt.Errorf("settings profile is missing")
 	}
@@ -1028,7 +1028,7 @@ func (a *App) ExportSettingsProfileToml(profile model.SettingsProfile) (string, 
 	if profile.ImportType == model.ImportTypeSoar {
 		return "", fmt.Errorf("Soar uses JSON; export its connection link or a full backup instead of MasterDNS TOML")
 	}
-	return storm.RenderExportClientTOML(profile), nil
+	return engineconfig.RenderExportClientTOML(profile), nil
 }
 
 func (a *App) ExportBackup() (string, error) {
@@ -1202,7 +1202,6 @@ func (a *App) handleLog(line string) {
 }
 
 func (a *App) handleRuntimeState(status, message string) {
-	message = brandDisplayText(message)
 	a.mu.Lock()
 	a.state.Runtime.Status = status
 	a.state.Runtime.Message = message
@@ -1290,7 +1289,7 @@ func (a *App) handleStats(stats model.TrafficStats) {
 }
 
 func (a *App) handleTrafficMonitorStatus(message string) {
-	message = strings.TrimSpace(brandDisplayText(message))
+	message = strings.TrimSpace(message)
 	a.mu.Lock()
 	if !a.acceptsLiveRuntimeUpdateLocked() {
 		a.mu.Unlock()
@@ -1337,7 +1336,7 @@ func firewallStatusKey(status model.FirewallStatus) string {
 }
 
 func (a *App) handleRuntimeError(message string) {
-	message = brandDisplayText(strings.TrimSpace(message))
+	message = strings.TrimSpace(message)
 	if strings.TrimSpace(message) != "" {
 		a.mu.Lock()
 		if a.state.Runtime.Status != model.RuntimeDisconnected {
@@ -1380,7 +1379,7 @@ func sanitizeRuntimeLogLines(runtimeType string, lines []string) []string {
 }
 
 func sanitizeRuntimeLogLine(runtimeType string, line string) string {
-	line = brandDisplayText(strings.TrimSpace(line))
+	line = strings.TrimSpace(line)
 	if line == "" {
 		return ""
 	}
@@ -1446,31 +1445,6 @@ func normalizeRuntimeType(runtimeType string) string {
 	}
 }
 
-func brandDisplayText(text string) string {
-	const source = "StormDNS"
-	const display = "MasterDNS/StormDNS"
-	if !strings.Contains(text, source) {
-		return text
-	}
-	var out strings.Builder
-	out.Grow(len(text) + len(display) - len(source))
-	for {
-		idx := strings.Index(text, source)
-		if idx == -1 {
-			out.WriteString(text)
-			return out.String()
-		}
-		prefix := text[:idx]
-		out.WriteString(prefix)
-		if strings.HasSuffix(prefix, "MasterDNS/") {
-			out.WriteString(source)
-		} else {
-			out.WriteString(display)
-		}
-		text = text[idx+len(source):]
-	}
-}
-
 func (a *App) currentRuntime() model.RuntimeStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1507,8 +1481,6 @@ func findMasterDNSSourceDir() string {
 
 func dnsEngineDisplayName(engine string) string {
 	switch model.NormalizeImportType(engine) {
-	case model.ImportTypeStormDNS:
-		return "StormDNS"
 	case model.ImportTypeCottenDNS:
 		return "CottenDNS"
 	case model.ImportTypeSoar:

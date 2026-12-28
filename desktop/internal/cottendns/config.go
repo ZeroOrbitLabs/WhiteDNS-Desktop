@@ -272,8 +272,8 @@ func EffectiveOptions(overrides map[string]any) map[string]any {
 
 func ApplyRuntimeSettings(settings model.SettingsProfile) model.SettingsProfile {
 	values := EffectiveOptions(OptionValues(settings.CottenDNSOptions))
-	settings.StormDNSListenIP = stringValue(values["LISTEN_IP"], settings.StormDNSListenIP)
-	settings.StormDNSListenPort = intValue(values["LISTEN_PORT"], settings.StormDNSListenPort)
+	settings.MasterDNSListenIP = stringValue(values["LISTEN_IP"], settings.MasterDNSListenIP)
+	settings.MasterDNSListenPort = intValue(values["LISTEN_PORT"], settings.MasterDNSListenPort)
 	settings.SOCKS5Authentication = boolValue(values["SOCKS5_AUTH"], settings.SOCKS5Authentication)
 	settings.SOCKSUsername = stringValue(values["SOCKS5_USER"], settings.SOCKSUsername)
 	settings.SOCKSPassword = stringValue(values["SOCKS5_PASS"], settings.SOCKSPassword)

@@ -86,12 +86,12 @@ function installBridge(state) {
         await dialog.locator('summary').click();
         const type = dialog.getByRole('combobox', { name: 'Legacy link type', exact: true });
         await type.click();
-        await page.getByRole('option', { name: 'StormDNS', exact: true }).click();
-        await field.fill('stormdns://synthetic');
+        await page.getByRole('option', { name: 'MasterDNS', exact: true }).click();
+        await field.fill('masterdns://synthetic');
         await page.setViewportSize({ width, height: 620 });
         await dialog.getByRole('button', { name: 'Import', exact: true }).click();
         await dialog.waitFor({ state: 'hidden' });
-        assert.ok(await page.evaluate(() => window.testCalls.some(call => call[0] === 'import' && call[2] === 'stormdns')));
+        assert.ok(await page.evaluate(() => window.testCalls.some(call => call[0] === 'import' && call[2] === 'masterdns')));
         await page.getByRole('button', { name: 'Export all', exact: true }).click();
         await dialog.waitFor();
         assert.notEqual(await dialog.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');

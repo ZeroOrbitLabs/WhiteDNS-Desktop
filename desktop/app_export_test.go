@@ -34,7 +34,7 @@ func TestExportClientTomlDoesNotRequireConnectionSecrets(t *testing.T) {
 func TestExportSettingsProfileTomlUsesOnlyProvidedSettings(t *testing.T) {
 	app := &App{state: model.DefaultAppState()}
 	settings := model.DefaultSettingsProfile()
-	settings.StormDNSListenPort = 19087
+	settings.MasterDNSListenPort = 19087
 
 	toml, err := app.ExportSettingsProfileToml(settings)
 	if err != nil {
@@ -73,7 +73,7 @@ LOG_LEVEL = "INFO"
 	if state.SelectedSettingsProfileID != imported.ID {
 		t.Fatalf("expected imported settings to be selected, got %q", state.SelectedSettingsProfileID)
 	}
-	if imported.Name != "Imported TOML" || imported.StormDNSListenPort != 19087 {
+	if imported.Name != "Imported TOML" || imported.MasterDNSListenPort != 19087 {
 		t.Fatalf("unexpected imported profile: %#v", imported)
 	}
 	if imported.UploadDuplication != 6 || imported.LogLevel != "INFO" {

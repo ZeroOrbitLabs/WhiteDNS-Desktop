@@ -176,7 +176,7 @@ func TestApplyRuntimeSettingsUsesEffectiveCottenDNSListener(t *testing.T) {
 	settings := model.DefaultSettingsProfile()
 	settings.CottenDNSOptions = &overrides
 	settings = ApplyRuntimeSettings(settings)
-	if settings.StormDNSListenIP != "127.0.0.2" || settings.StormDNSListenPort != 19001 {
+	if settings.MasterDNSListenIP != "127.0.0.2" || settings.MasterDNSListenPort != 19001 {
 		t.Fatalf("runtime listener was not applied: %#v", settings)
 	}
 	if !settings.SOCKS5Authentication || settings.SOCKSUsername != "alice" || settings.SOCKSPassword != "secret" {

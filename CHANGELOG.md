@@ -2,6 +2,12 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.28 — 2026-12-28
+
+- StormDNS engine removed completely: profile/settings engine choice, UI, TOML rendering, vendored `StormDNS/` source, vendor pin, build targets, and Storm-only settings fields. Reason: in this fork StormDNS was not a separate engine — it shared the MasterDNS client and protocol — and the official StormDNS server binary is an old plaintext build (87348df) that does not work with the current client without the Legacy server compatibility toggle. Keeping it only added maintenance surface and confusion; MasterDNS covers the same path. Saved StormDNS connection/settings profiles migrate to MasterDNS on load (including the internal listen address and MasterDNS duplication limits), and old `stormdns://` profile links still import as MasterDNS. MasterDNS, CottenDNS, and Soar are unchanged. This release also includes the unpublished 1.4.27 fixes below.
+
+Contributors: Muse (implementation, at the user's direction without external review for this release).
+
 ## desktop-v1.4.27 — 2026-12-28
 
 - CottenMax startup retry returns to the 1.4.23 pacing (backoff 1,2,4,8,8s) that recovered on lossy paths: an unconfirmed download FEC is no longer terminal on the first timeout, and the repeated-probe-reset threshold rises from 3 to 8, with intermittent errors no longer resetting the counters. The debug fixes stay: no endless retry (FEC terminal after 3 consecutive attempts, resets after 8), the typed FEC error with its actionable message, and no silent FEC downgrade.

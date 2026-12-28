@@ -15,9 +15,9 @@ import (
 
 	tunnelengine "tunnelcheck/engine/tunnelengine"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
-	"whitedns-desktop/internal/storm"
 )
 
 func TestScannerInputParsesPortsCIDRsInvalidAndDuplicates(t *testing.T) {
@@ -179,7 +179,7 @@ func TestRenderScannerClientTOMLUsesScannerDefaultsAndDynamicFields(t *testing.T
 		EncryptionKey:    `abc"123`,
 		EncryptionMethod: 2,
 	}
-	toml := storm.RenderScannerClientTOML(connection, 23001, 23002, 9999)
+	toml := engineconfig.RenderScannerClientTOML(connection, 23001, 23002, 9999)
 	for _, line := range []string{
 		`# WHITEDNS_IMPORT_TYPE = "masterdns"`,
 		`DOMAINS = ["scan.example.com"]`,
@@ -207,7 +207,7 @@ func TestRenderConnectionUpgradeScannerClientTOMLUsesSelectedMinimumMTU(t *testi
 	settings.MinUploadMTU = 44
 	settings.MinDownloadMTU = 128
 
-	toml := storm.RenderConnectionUpgradeScannerClientTOML(connection, settings, 23001, 23002, 200)
+	toml := engineconfig.RenderConnectionUpgradeScannerClientTOML(connection, settings, 23001, 23002, 200)
 	for _, line := range []string{
 		`MIN_UPLOAD_MTU = 44`,
 		`MAX_UPLOAD_MTU = 44`,
@@ -282,7 +282,7 @@ func TestBuildLaunchConfigKeepsFullResolverProfileForFastStartup(t *testing.T) {
 	state.ConnectionProfiles[0].Domain = "scan.example.com"
 	state.ConnectionProfiles[0].EncryptionKey = "secret"
 
-	cfg, err := storm.BuildLaunchConfig(state)
+	cfg, err := engineconfig.BuildLaunchConfig(state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestBuildLaunchConfigKeepsFullResolverProfileForFastStartup(t *testing.T) {
 	fullScanSettings.ConnectionStartupMode = model.ConnectionStartupModeFullScan
 	state.SettingsProfiles = append(state.SettingsProfiles, fullScanSettings)
 	state.SelectedSettingsProfileID = fullScanSettings.ID
-	cfg, err = storm.BuildLaunchConfig(state)
+	cfg, err = engineconfig.BuildLaunchConfig(state)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestScannerCompletesFromNormalResolverStateAndFullReport(t *testing.T) {
 		},
 	}
 
-	app.applyDNSScannerEvent(17, storm.ScannerEvent{Event: "started", Total: 5})
+	app.applyDNSScannerEvent(17, engineconfig.ScannerEvent{Event: "started", Total: 5})
 	app.applyDNSScannerResolverState(17, model.ResolverRuntimeState{
 		TotalCount:    5,
 		ValidCount:    5,
@@ -508,7 +508,7 @@ func TestScannerStartedEventEnablesInputResolverCompletion(t *testing.T) {
 		},
 	}
 
-	app.applyDNSScannerEvent(22, storm.ScannerEvent{Event: "started", Total: 15000})
+	app.applyDNSScannerEvent(22, engineconfig.ScannerEvent{Event: "started", Total: 15000})
 	app.applyDNSScannerResolverState(22, model.ResolverRuntimeState{
 		TotalCount:    15000,
 		ValidCount:    150,
@@ -1372,9 +1372,9 @@ func TestScannerValidResolversPersistAcrossInterruptedRun(t *testing.T) {
 		app.resetScannerValidSeenLocked()
 		app.scannerMu.Unlock()
 	})
-	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
-	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
-	app.applyDNSScannerEvent(12, storm.ScannerEvent{Event: "valid", Resolver: "8.8.8.8"})
+	app.applyDNSScannerEvent(12, engineconfig.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
+	app.applyDNSScannerEvent(12, engineconfig.ScannerEvent{Event: "valid", Resolver: "1.1.1.1:53"})
+	app.applyDNSScannerEvent(12, engineconfig.ScannerEvent{Event: "valid", Resolver: "8.8.8.8"})
 
 	raw, err := os.ReadFile(resultsPath)
 	if err != nil {

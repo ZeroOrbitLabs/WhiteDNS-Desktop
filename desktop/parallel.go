@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"whitedns-desktop/internal/engineconfig"
 	"whitedns-desktop/internal/model"
 	"whitedns-desktop/internal/profiles"
 	runtimemgr "whitedns-desktop/internal/runtime"
-	"whitedns-desktop/internal/storm"
 
 	"golang.org/x/net/proxy"
 )
@@ -42,7 +42,7 @@ const (
 )
 
 type parallelRuntimeManager interface {
-	Start(context.Context, storm.LaunchConfig) error
+	Start(context.Context, engineconfig.LaunchConfig) error
 	Stop() error
 }
 
@@ -146,11 +146,11 @@ func (a *App) StartParallelTest(presetIDs []string) (model.ParallelTestState, er
 		return a.GetParallelTestState(), fmt.Errorf("stop the active connection before parallel testing")
 	}
 	baseState := profiles.NormalizeState(a.state)
-	if selected, ok := storm.SelectedConnection(baseState); ok && selected.ImportType == model.ImportTypeSoar {
+	if selected, ok := engineconfig.SelectedConnection(baseState); ok && selected.ImportType == model.ImportTypeSoar {
 		a.mu.Unlock()
 		return a.GetParallelTestState(), fmt.Errorf("MasterDNS preset tests do not apply to Soar; use Soar tuning in the connection profile")
 	}
-	if _, err := storm.BuildLaunchConfig(baseState); err != nil {
+	if _, err := engineconfig.BuildLaunchConfig(baseState); err != nil {
 		a.mu.Unlock()
 		return a.GetParallelTestState(), err
 	}
@@ -386,7 +386,6 @@ type autoTunePresetDefinition struct {
 	DownloadMin         int
 	DownloadMax         int
 	Timeout             float64
-	Fragments           int
 	UploadDuplication   int
 	DownloadDuplication int
 	UploadCompression   int
@@ -394,7 +393,7 @@ type autoTunePresetDefinition struct {
 }
 
 func parallelTestPresetOptions(state model.AppState, presetIDs []string) []model.ParallelTestPresetOption {
-	base, ok := storm.SelectedSettings(state)
+	base, ok := engineconfig.SelectedSettings(state)
 	if !ok {
 		base = model.DefaultSettingsProfile()
 	}
@@ -521,16 +520,16 @@ func parallelSelectionParts(rawID string) (string, string) {
 
 func autoTuneParallelPresetDefinitions() []autoTunePresetDefinition {
 	return []autoTunePresetDefinition{
-		{ID: "iran-default", Name: "Iran Default", Category: "Stable", UploadMin: 40, UploadMax: 140, DownloadMin: 300, DownloadMax: 3000, Timeout: 2.5, Fragments: 256, UploadDuplication: 3, DownloadDuplication: 7, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-low-mtu-scan", Name: "Iran Low MTU Scan", Category: "Stable", UploadMin: 20, UploadMax: 120, DownloadMin: 160, DownloadMax: 768, Timeout: 2.5, Fragments: 256, UploadDuplication: 3, DownloadDuplication: 7, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-fast-low-mtu", Name: "Iran Fast Low MTU", Category: "Stable", UploadMin: 20, UploadMax: 325, DownloadMin: 100, DownloadMax: 1270, Timeout: 2.5, Fragments: 100, UploadDuplication: 5, DownloadDuplication: 10, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-compact-fixed", Name: "Iran Compact Fixed", Category: "Stable", UploadMin: 62, UploadMax: 62, DownloadMin: 414, DownloadMax: 414, Timeout: 2.5, Fragments: 384, UploadDuplication: 6, DownloadDuplication: 8, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-fixed-64-balanced", Name: "Iran Fixed 64 Balanced", Category: "Stable", UploadMin: 64, UploadMax: 64, DownloadMin: 756, DownloadMax: 756, Timeout: 2.5, Fragments: 256, UploadDuplication: 8, DownloadDuplication: 8, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-mid-reliable", Name: "Iran Mid Reliable", Category: "Stable", UploadMin: 120, UploadMax: 160, DownloadMin: 652, DownloadMax: 1110, Timeout: 2.5, Fragments: 256, UploadDuplication: 5, DownloadDuplication: 11, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-download-heavy", Name: "Iran Download Heavy", Category: "Stable", UploadMin: 104, UploadMax: 139, DownloadMin: 394, DownloadMax: 1000, Timeout: 2.5, Fragments: 256, UploadDuplication: 8, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-fixed-64-wide", Name: "Iran Fixed 64 Wide", Category: "Aggressive", UploadMin: 64, UploadMax: 64, DownloadMin: 756, DownloadMax: 1317, Timeout: 2.5, Fragments: 230, UploadDuplication: 14, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
-		{ID: "iran-no-compression-max", Name: "Iran No Compression Max", Category: "Aggressive", UploadMin: 100, UploadMax: 600, DownloadMin: 800, DownloadMax: 6500, Timeout: 2.5, Fragments: 640, UploadDuplication: 23, DownloadDuplication: 30, UploadCompression: 0, DownloadCompression: 0},
-		{ID: "iran-wide-range-max", Name: "Iran Wide Range Max", Category: "Aggressive", UploadMin: 100, UploadMax: 1000, DownloadMin: 200, DownloadMax: 2667, Timeout: 2.5, Fragments: 256, UploadDuplication: 15, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-default", Name: "Iran Default", Category: "Stable", UploadMin: 40, UploadMax: 140, DownloadMin: 300, DownloadMax: 3000, Timeout: 2.5, UploadDuplication: 3, DownloadDuplication: 7, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-low-mtu-scan", Name: "Iran Low MTU Scan", Category: "Stable", UploadMin: 20, UploadMax: 120, DownloadMin: 160, DownloadMax: 768, Timeout: 2.5, UploadDuplication: 3, DownloadDuplication: 7, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-fast-low-mtu", Name: "Iran Fast Low MTU", Category: "Stable", UploadMin: 20, UploadMax: 325, DownloadMin: 100, DownloadMax: 1270, Timeout: 2.5, UploadDuplication: 5, DownloadDuplication: 10, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-compact-fixed", Name: "Iran Compact Fixed", Category: "Stable", UploadMin: 62, UploadMax: 62, DownloadMin: 414, DownloadMax: 414, Timeout: 2.5, UploadDuplication: 6, DownloadDuplication: 8, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-fixed-64-balanced", Name: "Iran Fixed 64 Balanced", Category: "Stable", UploadMin: 64, UploadMax: 64, DownloadMin: 756, DownloadMax: 756, Timeout: 2.5, UploadDuplication: 8, DownloadDuplication: 8, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-mid-reliable", Name: "Iran Mid Reliable", Category: "Stable", UploadMin: 120, UploadMax: 160, DownloadMin: 652, DownloadMax: 1110, Timeout: 2.5, UploadDuplication: 5, DownloadDuplication: 11, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-download-heavy", Name: "Iran Download Heavy", Category: "Stable", UploadMin: 104, UploadMax: 139, DownloadMin: 394, DownloadMax: 1000, Timeout: 2.5, UploadDuplication: 8, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-fixed-64-wide", Name: "Iran Fixed 64 Wide", Category: "Aggressive", UploadMin: 64, UploadMax: 64, DownloadMin: 756, DownloadMax: 1317, Timeout: 2.5, UploadDuplication: 14, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
+		{ID: "iran-no-compression-max", Name: "Iran No Compression Max", Category: "Aggressive", UploadMin: 100, UploadMax: 600, DownloadMin: 800, DownloadMax: 6500, Timeout: 2.5, UploadDuplication: 23, DownloadDuplication: 30, UploadCompression: 0, DownloadCompression: 0},
+		{ID: "iran-wide-range-max", Name: "Iran Wide Range Max", Category: "Aggressive", UploadMin: 100, UploadMax: 1000, DownloadMin: 200, DownloadMax: 2667, Timeout: 2.5, UploadDuplication: 15, DownloadDuplication: 30, UploadCompression: 2, DownloadCompression: 2},
 	}
 }
 
@@ -538,14 +537,11 @@ func settingsProfileFromAutoTuneDefinition(base model.SettingsProfile, definitio
 	settings := base
 	settings.ID = "settings-autotune-" + definition.ID
 	settings.Name = definition.Name
-	settings.StartupMode = "resolvers"
 	settings.MinUploadMTU = definition.UploadMin
 	settings.MaxUploadMTU = definition.UploadMax
 	settings.MinDownloadMTU = definition.DownloadMin
 	settings.MaxDownloadMTU = definition.DownloadMax
 	settings.MTUTestTimeoutResolvers = definition.Timeout
-	settings.MTUTestTimeoutLogs = definition.Timeout
-	settings.DNSResponseFragmentStoreCapacity = definition.Fragments
 	settings.UploadDuplication = definition.UploadDuplication
 	settings.DownloadDuplication = definition.DownloadDuplication
 	settings.UploadCompression = definition.UploadCompression
@@ -650,7 +646,7 @@ func capResolvers(resolvers []string, target int) []string {
 }
 
 func parallelResolverDiscoveryPreset(state model.AppState) parallelTestPreset {
-	settings, ok := storm.SelectedSettings(state)
+	settings, ok := engineconfig.SelectedSettings(state)
 	if !ok {
 		settings = model.DefaultSettingsProfile()
 	}
@@ -663,7 +659,7 @@ func parallelResolverDiscoveryPreset(state model.AppState) parallelTestPreset {
 }
 
 func parallelResolverTargetForState(state model.AppState) int {
-	settings, ok := storm.SelectedSettings(state)
+	settings, ok := engineconfig.SelectedSettings(state)
 	if !ok {
 		settings = model.DefaultSettingsProfile()
 	}
@@ -829,7 +825,7 @@ func parallelRuntimeError(err error, runtimeMessage string) error {
 	return fmt.Errorf("%s: %w", runtimeMessage, err)
 }
 
-func parallelCandidateDownloadSpeed(ctx context.Context, cfg storm.LaunchConfig) parallelSpeedTestResult {
+func parallelCandidateDownloadSpeed(ctx context.Context, cfg engineconfig.LaunchConfig) parallelSpeedTestResult {
 	speedCtx, cancel := context.WithTimeout(ctx, parallelSpeedTestTimeout)
 	defer cancel()
 
@@ -895,7 +891,7 @@ func downloadSpeedFromURL(ctx context.Context, client *http.Client, endpoint str
 	return result
 }
 
-func parallelSpeedTestTransport(cfg storm.LaunchConfig) (*http.Transport, error) {
+func parallelSpeedTestTransport(cfg engineconfig.LaunchConfig) (*http.Transport, error) {
 	host := proxyLoopbackHost(cfg.PublicListenIP)
 	port := cfg.PublicListenPort
 	if port <= 0 {
@@ -1061,10 +1057,10 @@ func (a *App) newParallelRuntimeManager(presetID, phase string, callbacks runtim
 	return manager, cleanup, nil
 }
 
-func buildParallelLaunchConfig(baseState model.AppState, preset parallelTestPreset, resolvers []string) (storm.LaunchConfig, error) {
+func buildParallelLaunchConfig(baseState model.AppState, preset parallelTestPreset, resolvers []string) (engineconfig.LaunchConfig, error) {
 	settings, err := temporaryParallelSettings(preset.Settings)
 	if err != nil {
-		return storm.LaunchConfig{}, err
+		return engineconfig.LaunchConfig{}, err
 	}
 	state := profiles.NormalizeState(baseState)
 	// Candidate runtimes share the machine: none may capture device routes or
@@ -1073,7 +1069,7 @@ func buildParallelLaunchConfig(baseState model.AppState, preset parallelTestPres
 	if len(resolvers) > 0 {
 		state = stateWithParallelResolvers(state, resolvers)
 	}
-	return storm.BuildLaunchConfigWithSettings(state, settings)
+	return engineconfig.BuildLaunchConfigWithSettings(state, settings)
 }
 
 func temporaryParallelSettings(settings model.SettingsProfile) (model.SettingsProfile, error) {
@@ -1082,20 +1078,20 @@ func temporaryParallelSettings(settings model.SettingsProfile) (model.SettingsPr
 	if err != nil {
 		return settings, err
 	}
-	stormPort, err := freeLocalTCPPort()
+	enginePort, err := freeLocalTCPPort()
 	if err != nil {
 		return settings, err
 	}
-	for stormPort == listenPort {
-		stormPort, err = freeLocalTCPPort()
+	for enginePort == listenPort {
+		enginePort, err = freeLocalTCPPort()
 		if err != nil {
 			return settings, err
 		}
 	}
 	settings.ListenIP = "127.0.0.1"
 	settings.ListenPort = listenPort
-	settings.StormDNSListenIP = "127.0.0.1"
-	settings.StormDNSListenPort = stormPort
+	settings.MasterDNSListenIP = "127.0.0.1"
+	settings.MasterDNSListenPort = enginePort
 	settings.LocalDNSEnabled = false
 	settings.SingBoxSetSystemProxy = false
 	return profiles.NormalizeSettingsProfile(settings), nil
