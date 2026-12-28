@@ -90,6 +90,16 @@ func NewCodec(method int, rawKey string) (*Codec, error) {
 	return newCodecWithKey(method, deriveKey(method, rawKey))
 }
 
+// NewLegacyCodec uses the pre-1.4.23 key derivation for talking to a server
+// that has not been updated to the encrypted-downstream protocol. It is
+// only selected by the explicit LEGACY_DOWNSTREAM opt-in.
+func NewLegacyCodec(method int, rawKey string) (*Codec, error) {
+	if method < 0 || method > 5 {
+		return nil, ErrInvalidCodecMethod
+	}
+	return newCodecWithKey(method, deriveKeyLegacy(method, rawKey))
+}
+
 func newCodecWithKey(method int, derivedKey []byte) (*Codec, error) {
 	codec := &Codec{
 		method: method,
@@ -470,6 +480,25 @@ func newAESGCM(key []byte) (cipher.AEAD, error) {
 // target byte, i.e. half the entropy).
 func newKeyHexLength(method int) int {
 	return requiredDerivedKeyLength(method) * 2
+}
+
+// deriveKeyLegacy is the historical derivation (no HKDF), kept only for the
+// explicit legacy-server opt-in.
+func deriveKeyLegacy(method int, rawKey string) []byte {
+	targetLen := requiredDerivedKeyLength(method)
+	bKey := []byte(rawKey)
+	switch method {
+	case 2, 5:
+		sum := sha256.Sum256(bKey)
+		return sum[:]
+	case 3:
+		sum := md5.Sum(bKey)
+		return sum[:]
+	default:
+		key := make([]byte, targetLen)
+		copy(key, bKey)
+		return key
+	}
 }
 
 // deriveKey maps the shared raw key text to cipher key bytes.

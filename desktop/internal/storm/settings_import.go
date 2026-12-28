@@ -130,6 +130,9 @@ func ParseSettingsProfileTOML(rawText, suggestedName string, importType string) 
 		func() error {
 			return setInt("DOWNLOAD_COMPRESSION_TYPE", func(value int) { profile.DownloadCompression = value })
 		},
+		func() error {
+			return setBool("LEGACY_DOWNSTREAM", func(value bool) { profile.LegacyDownstream = value })
+		},
 		func() error { return setBool("BASE_ENCODE_DATA", func(value bool) { profile.BaseEncodeData = value }) },
 		func() error { return setInt("MIN_UPLOAD_MTU", func(value int) { profile.MinUploadMTU = value }) },
 		func() error { return setInt("MIN_DOWNLOAD_MTU", func(value int) { profile.MinDownloadMTU = value }) },

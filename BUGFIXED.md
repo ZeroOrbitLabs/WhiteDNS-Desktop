@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.26
+- Three live bugs fixed: CottenMax endless verifying retry with misleading FEC error (typed FEC error, terminal state after repeated probe resets, no silent downgrade); macOS VPN password on every reopen (proxy helper now persists, password only on install/repair after integrity check); Master/Storm all resolvers rejected UPLOAD_MTU 0 against a pre-encrypted-downstream server (explicit default-off Legacy server compatibility toggle + specific MTU probe failure reasons in logs).
+
 ## 1.4.25
 - Fresh debug of 1.4.24: 0 critical, 2 high, 12 medium, 23 low — all fixed, each fix individually GO-reviewed by Claude Opus 5.6. High: profile test took over system proxy/TUN route in VPN/TUN mode; VPN mixed mode left a pre-existing SOCKS proxy active outside the tunnel. See the CHANGELOG desktop-v1.4.25 entry for the full list and the unchanged residuals (CottenMax session binding, Soar zone, 8-bit cookie).
 

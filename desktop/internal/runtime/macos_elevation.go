@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -12,11 +13,14 @@ import (
 
 // macOS requires administrator rights for networksetup proxy changes on many
 // systems; the plain call fails with exit status 14 and no prompt. WhiteDNS
-// asks once per session: a single administrator prompt installs a root-owned
+// asks once: a single administrator prompt installs a root-owned
 // validating wrapper plus a sudoers rule naming exactly that wrapper (no
 // wildcard arguments). The wrapper only forwards the allowlisted proxy
-// subcommands after strict argument validation, and can remove itself and
-// the rule, which restore/exit does so no permanent NOPASSWD rule remains.
+// subcommands after strict argument validation. The helper stays installed
+// across disconnects and app restarts so reconnecting does not ask for the
+// password again; it is removed only explicitly (--remove-self). Before
+// trusting an existing helper its content and mode are verified, so a stale
+// or tampered helper triggers one repair prompt instead of silent reuse.
 const (
 	macOSProxyHelperPath = "/Library/PrivilegedHelperTools/whitedns-proxy-helper"
 	macOSSudoersPath     = "/etc/sudoers.d/whitedns-proxy"
@@ -80,7 +84,7 @@ func macOSSudoersRule(username string) (string, error) {
 	if !macOSUsernamePattern.MatchString(username) {
 		return "", fmt.Errorf("invalid username for sudoers rule")
 	}
-	return fmt.Sprintf("# Installed by WhiteDNS Desktop for this session only; removed on disconnect.\n%s ALL=(root) NOPASSWD: %s\n", username, macOSProxyHelperPath), nil
+	return fmt.Sprintf("# Installed by WhiteDNS Desktop; narrow proxy helper, removed only explicitly.\n%s ALL=(root) NOPASSWD: %s\n", username, macOSProxyHelperPath), nil
 }
 
 // macOSProxyHelperScript is the root-owned wrapper the sudoers rule names.
@@ -143,16 +147,30 @@ func (r *macOSElevatingRunner) run(ctx context.Context, name string, args ...str
 	if err == nil || name != "networksetup" || validateMacOSProxyMutation(args) != nil {
 		return output, err
 	}
-	// Plain call failed (typically exit status 14). Try the one-time rule.
+	// Plain call failed (typically exit status 14). Use the installed
+	// helper only if it is exactly the current validated script.
 	sudoArgs := append([]string{"-n", macOSProxyHelperPath}, args...)
-	if out, sudoErr := r.base(ctx, "sudo", sudoArgs...); sudoErr == nil {
-		return out, nil
+	if macOSProxyHelperHealthy() {
+		if out, sudoErr := r.base(ctx, "sudo", sudoArgs...); sudoErr == nil {
+			return out, nil
+		}
 	}
 	r.once.Do(func() { r.instErr = r.install(ctx) })
 	if r.instErr != nil {
-		return output, fmt.Errorf("%v (administrator approval for one-time proxy access was not granted: %w)", err, r.instErr)
+		return output, fmt.Errorf("%v (administrator approval to install the narrow proxy helper was not granted: %w)", err, r.instErr)
 	}
 	return r.base(ctx, "sudo", sudoArgs...)
+}
+
+// macOSProxyHelperHealthy reports whether the installed helper is a regular
+// non-symlink file with mode 0555 and byte-identical current contents.
+var macOSProxyHelperHealthy = func() bool {
+	info, err := os.Lstat(macOSProxyHelperPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o555 {
+		return false
+	}
+	raw, err := os.ReadFile(macOSProxyHelperPath)
+	return err == nil && string(raw) == macOSProxyHelperScript
 }
 
 func installMacOSSudoersRule(ctx context.Context, runner SystemProxyCommandRunner) error {
@@ -177,7 +195,7 @@ func installMacOSSudoersRule(ctx context.Context, runner SystemProxyCommandRunne
 		"/usr/sbin/visudo -cf \"$tmp\" >/dev/null; " +
 		"install -o root -g wheel -m 440 \"$tmp\" " + macOSSudoersPath + "; " +
 		"rm -f \"$tmp\""
-	appleScript := "do shell script " + strconv.Quote(script) + " with administrator privileges with prompt \"WhiteDNS needs administrator approval to manage the system proxy for this session. The permission is removed on disconnect.\""
+	appleScript := "do shell script " + strconv.Quote(script) + " with administrator privileges with prompt \"WhiteDNS needs administrator approval once to install a narrow helper that only changes system proxy settings. It stays installed so reconnecting does not ask again.\""
 	_, err = runner(ctx, "osascript", "-e", appleScript)
 	return err
 }

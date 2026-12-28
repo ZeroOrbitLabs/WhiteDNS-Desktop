@@ -3,6 +3,7 @@ package soar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -63,6 +64,11 @@ func (s *session) deliverRecovered(packets []fecRecovered, now time.Time) error 
 	return nil
 }
 
+// ErrFECNotConfirmed means the server never echoed the requested download
+// FEC configuration: it is too old for FEC, or the path dropped the echo.
+// Retrying the same configuration cannot fix a too-old server.
+var ErrFECNotConfirmed = errors.New("soar: server did not confirm requested download FEC")
+
 func (c *Conn) waitDownloadFEC(ctx context.Context) error {
 	s := c.st.s
 	if s.fecReady == nil {
@@ -72,8 +78,8 @@ func (c *Conn) waitDownloadFEC(ctx context.Context) error {
 	case <-s.fecReady:
 		return nil
 	case <-s.done:
-		return fmt.Errorf("soar: server did not confirm requested download FEC; update the server: %w", ErrClosed)
+		return fmt.Errorf("%w; update the server or disable download FEC: %w", ErrFECNotConfirmed, ErrClosed)
 	case <-ctx.Done():
-		return fmt.Errorf("soar: server did not confirm requested download FEC; update the server or check its DNS path: %w", ctx.Err())
+		return fmt.Errorf("%w; update the server, disable download FEC, or check its DNS path: %w", ErrFECNotConfirmed, ctx.Err())
 	}
 }

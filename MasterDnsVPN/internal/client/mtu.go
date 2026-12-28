@@ -1185,7 +1185,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=no-response): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,
@@ -1199,7 +1199,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=response-rejected (decrypt/auth or plaintext from an old server; see Legacy server compatibility)): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,
@@ -1210,7 +1210,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=wrong-packet-type): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,
@@ -1221,7 +1221,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=bad-payload-length): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,
@@ -1232,7 +1232,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=code-mismatch): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,
@@ -1253,7 +1253,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 		c.logMTUProbe(
 			options.IsRetry,
 			options.Quiet,
-			"<yellow>⚠️ Upload test failed: Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
+			"<yellow>⚠️ Upload test failed (reason=size-mismatch): Upload MTU <cyan>%d</cyan> bytes via <cyan>%s</cyan> for <cyan>%s</cyan></yellow>",
 			mtuSize,
 			conn.ResolverLabel,
 			conn.Domain,

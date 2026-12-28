@@ -45,6 +45,12 @@ type ClientConfig struct {
 	DialTCP                        func(context.Context, string, string) (net.Conn, error)
 }
 
+// ErrFECNotConfirmed and ErrStreamReset classify permanent startup failures.
+var (
+	ErrFECNotConfirmed = soar.ErrFECNotConfirmed
+	ErrStreamReset     = soar.ErrStreamReset
+)
+
 type Client struct {
 	engine    *soar.Client
 	secret    string

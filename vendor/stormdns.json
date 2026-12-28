@@ -4,8 +4,8 @@
   "directory": "StormDNS",
   "update": "Updated embedded StormDNS to latest upstream a9a8e92 (2026-10-23), matching the production server; local Desktop patches preserved (prepared-domain cache, resolver classification/runtime state, scanner, stream admission). Upstream adds NS/CNAME/SRV/RANDOM/AUTO tunnel query types.",
   "base_commit": "a9a8e92a51f08c3030d7a1656cafd3bf07c9903b",
-  "local_tree_sha256": "90c2aa9130c192c3897730c1419fd8ea572386d0e4905c6e9ad233ed4c506047",
-  "local_tree_recorded": "2026-12-27 verify-vendor-pins.py --update-tree-hashes",
+  "local_tree_sha256": "0ffb6001d79bf32fae805d084dd6ac15ca647b3f0bf247d33176b361d3367b0b",
+  "local_tree_recorded": "2026-12-28 verify-vendor-pins.py --update-tree-hashes",
   "local_patch_summary": "30 files changed, 858 insertions(+), 385 deletions(-)",
   "local_tree_hash_algorithm": "sha256(sorted repo-relative path + NUL + sha256(content, CRLF normalized to LF for text files without NUL bytes) hex + LF) over tracked and untracked non-ignored files"
 }

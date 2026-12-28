@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"cottendns-go/internal/cottenmax"
 	"cottendns-go/internal/logger"
 )
 
@@ -216,5 +217,27 @@ func TestLogMTUProgressThrottlesRepeats(t *testing.T) {
 	c.logMTUProgress(counters, total)
 	if !strings.Contains(readFile(t, path), "completed=100 total=100") {
 		t.Fatal("the final progress line must never be throttled away")
+	}
+}
+
+func TestCottenMaxStartupTerminalOnRepeatedProbeResets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "startup.log")
+	log := logger.NewWithFile("test", "WARN", path)
+	defer log.Close()
+	c := &Client{log: log}
+	c.runtimePhase.Store(clientPhaseConnecting)
+	probeCalls := 0
+	err := c.runCottenMaxStartup(context.Background(), maxStartupFixture{
+		auth: func(context.Context) error { return nil },
+		probe: func(context.Context, int) error {
+			probeCalls++
+			return cottenmax.ErrStreamReset
+		},
+	})
+	if err == nil || probeCalls != 3 {
+		t.Fatalf("expected terminal error after 3 resets, err=%v probes=%d", err, probeCalls)
+	}
+	if c.runtimePhase.Load() == clientPhaseConnected {
+		t.Fatal("terminal failure reported connected")
 	}
 }

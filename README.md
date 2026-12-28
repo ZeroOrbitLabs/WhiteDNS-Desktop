@@ -8,10 +8,11 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
-## What's new in desktop-v1.4.25
+## What's new in desktop-v1.4.26
 
-- **Two VPN-mode leaks fixed**: testing a profile no longer hijacks the system proxy/TUN route, and VPN mode no longer leaves your previous SOCKS proxy active outside the tunnel.
-- **Every finding of a fresh 1.4.24 debug fixed** (0 critical, 2 high, 12 medium, 23 low), each fix individually reviewed to GO by Claude Opus 5.6: desktop races/locking/import warnings, engine packed-control caps, Cotten legacy downstream authentication (legacy methods 1/2 wire format changes; default AEAD unchanged), cookie-guess rate limiting, and build/CI gates (version consistency, 13-asset completeness, vendor-pin verification).
+- CottenMax startup failures that cannot heal by retrying (server never confirms download FEC, or the probe stream is reset repeatedly) now stop with a clear, actionable error instead of an endless connecting retry; a plain stream reset is no longer mislabeled as FEC incompatibility.
+- macOS VPN mode asks for the administrator password only when the proxy helper is first installed or needs repair — not on every reopen.
+- Master/Storm gained an explicit "Legacy server compatibility" toggle (default off) for servers not yet updated to the encrypted-downstream protocol (previously every resolver failed with UPLOAD_MTU 0); MTU probe logs now state the specific failure reason.
 
 ## What's new in desktop-v1.4.24
 

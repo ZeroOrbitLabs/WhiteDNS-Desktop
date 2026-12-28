@@ -3,7 +3,6 @@ package soar
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -19,9 +18,8 @@ func (c *Client) DialConfirmed(ctx context.Context, network, addr string) (net.C
 	}
 	if err := conn.(*Conn).waitOpened(ctx); err != nil {
 		conn.Close()
-		if c.cfg.FECDownloadEnabled {
-			return nil, fmt.Errorf("soar: stream open failed with download FEC requested (compatible server required): %w", err)
-		}
+		// A reset before OPENED is not evidence about FEC support; only
+		// waitDownloadFEC below may report FEC incompatibility.
 		return nil, err
 	}
 	if err := conn.(*Conn).waitDownloadFEC(ctx); err != nil {

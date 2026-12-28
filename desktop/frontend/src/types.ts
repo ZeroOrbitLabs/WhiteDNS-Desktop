@@ -218,6 +218,7 @@ export interface SettingsProfile {
   mtuTestParallelismLogs: number;
   connectionStartupMode: string;
   autoRemoveLowMtuServers: boolean;
+  legacyDownstream: boolean;
   saveMtuServersToFile: boolean;
   mtuServersFileName: string;
   mtuServersFileFormat: string;

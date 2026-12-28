@@ -4904,6 +4904,12 @@ function SettingsFields({
                 onChange={(mtuStartupLossVerifyCandidates) => onDraft({ ...draft, mtuStartupLossVerifyCandidates })}
               />
               <ToggleField
+                label="Legacy server compatibility"
+                checked={draft.legacyDownstream}
+                description="Only for a Master/Storm server that has not been updated to the encrypted-downstream protocol (all resolvers rejected with UPLOAD_MTU 0). Replies are then unauthenticated; update the server and turn this off."
+                onChange={(legacyDownstream) => onDraft({ ...draft, legacyDownstream })}
+              />
+              <ToggleField
                 label="MTU recheck"
                 checked={draft.mtuRecheckEnabled}
                 description="Re-tests active resolver MTUs while connected and hot-applies changes."

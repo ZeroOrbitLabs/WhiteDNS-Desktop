@@ -8,7 +8,7 @@ import (
 )
 
 func (c *Client) encryptedDownstream() bool {
-	return c != nil && c.codec != nil && c.codec.Method() != 0
+	return c != nil && !c.cfg.LegacyDownstream && c.codec != nil && c.codec.Method() != 0
 }
 
 func (c *Client) configuredResponseMode() uint8 {

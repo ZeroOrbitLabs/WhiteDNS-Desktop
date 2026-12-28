@@ -263,6 +263,7 @@ type SettingsProfile struct {
 	UploadDuplication                int             `json:"uploadDuplication"`
 	DownloadDuplication              int             `json:"downloadDuplication"`
 	AutoRemoveLowMTUServers          bool            `json:"autoRemoveLowMtuServers"`
+	LegacyDownstream                 bool            `json:"legacyDownstream"`
 	SaveMTUServersToFile             bool            `json:"saveMtuServersToFile"`
 	MTUServersFileName               string          `json:"mtuServersFileName"`
 	MTUServersFileFormat             string          `json:"mtuServersFileFormat"`

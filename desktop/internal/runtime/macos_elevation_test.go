@@ -109,3 +109,53 @@ func TestMacOSGuardApplyIncludesCredentials(t *testing.T) {
 		t.Fatalf("expected credentials on web+secure+socks proxy, commands=%v", commands)
 	}
 }
+
+func TestMacOSElevatingRunnerReusesHealthyHelperAcrossRestarts(t *testing.T) {
+	old := macOSProxyHelperHealthy
+	macOSProxyHelperHealthy = func() bool { return true }
+	defer func() { macOSProxyHelperHealthy = old }()
+	installs := 0
+	base := func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "sudo" {
+			return "", nil
+		}
+		return "", errors.New("exit status 14")
+	}
+	// Two separate runners simulate disconnect + app restart.
+	for i := 0; i < 2; i++ {
+		r := &macOSElevatingRunner{base: base, install: func(context.Context) error { installs++; return nil }}
+		if _, err := r.run(context.Background(), "networksetup", "-setwebproxystate", "Wi-Fi", "on"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if installs != 0 {
+		t.Fatalf("healthy helper must not prompt again, installs=%d", installs)
+	}
+}
+
+func TestMacOSElevatingRunnerRepairsUnhealthyHelper(t *testing.T) {
+	old := macOSProxyHelperHealthy
+	healthy := false
+	macOSProxyHelperHealthy = func() bool { return healthy }
+	defer func() { macOSProxyHelperHealthy = old }()
+	installs := 0
+	sudoCalls := 0
+	base := func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "sudo" {
+			sudoCalls++
+			return "", nil
+		}
+		return "", errors.New("exit status 14")
+	}
+	r := &macOSElevatingRunner{base: base, install: func(context.Context) error {
+		installs++
+		healthy = true
+		return nil
+	}}
+	if _, err := r.run(context.Background(), "networksetup", "-setwebproxystate", "Wi-Fi", "on"); err != nil {
+		t.Fatal(err)
+	}
+	if installs != 1 || sudoCalls != 1 {
+		t.Fatalf("unhealthy helper must repair once then sudo, installs=%d sudo=%d", installs, sudoCalls)
+	}
+}

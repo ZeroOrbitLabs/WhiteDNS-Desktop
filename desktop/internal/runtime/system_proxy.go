@@ -614,9 +614,9 @@ func restoreMacOSSystemProxySnapshot(ctx context.Context, snapshot systemProxySn
 	if runner == nil {
 		runner = newMacOSElevatingRunner(runSystemProxyCommand)
 	}
-	// The session sudoers rule/helper are removed once settings are back,
-	// even if a restore step fails partway.
-	defer removeMacOSSudoersRule(ctx, runSystemProxyCommand)
+	// The validated helper/sudoers rule stay installed after restore so
+	// reconnecting (including after an app restart) does not ask for the
+	// administrator password again. Removal is explicit only.
 	for key, output := range snapshot.Values {
 		service, proxyType, ok := strings.Cut(key, "|")
 		if !ok {

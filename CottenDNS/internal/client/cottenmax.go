@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -48,9 +49,13 @@ func (c *Client) runCottenMax(ctx context.Context) error {
 	// proxy request before learning its usable DNS paths. The proxy listener
 	// still starts immediately; warmup never gates fast startup.
 	startupDone := make(chan struct{})
+	startupErr := make(chan error, 1)
 	go func() {
 		defer close(startupDone)
-		c.runCottenMaxStartup(ctx, engine)
+		if err := c.runCottenMaxStartup(ctx, engine); err != nil {
+			startupErr <- err
+			cancelRuntime()
+		}
 	}()
 	defer func() {
 		cancelRuntime()
@@ -71,7 +76,12 @@ func (c *Client) runCottenMax(ctx context.Context) error {
 	}
 	defer c.clearPendingDNSQueries()
 	<-ctx.Done()
-	return nil
+	select {
+	case err := <-startupErr:
+		return err
+	default:
+		return nil
+	}
 }
 
 type cottenMaxStartup interface {
@@ -84,10 +94,11 @@ type cottenMaxStartup interface {
 // leaves their local SOCKS listener alive but their VPN waiting forever. Each
 // stage gets its own deadline so a slow handshake cannot consume the probe's
 // entire budget. The same engine retains its resolver/session recovery state.
-func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartup) {
+func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartup) error {
+	consecutiveResets := 0
 	for attempt := 1; ctx.Err() == nil; attempt++ {
 		if c.runtimePhase.Load() == clientPhaseConnected {
-			return
+			return nil
 		}
 		stage := "authenticating"
 		c.logConnectionProgress(stage, 10, "mode", "cottenmax", "attempt", attempt)
@@ -102,30 +113,48 @@ func (c *Client) runCottenMaxStartup(ctx context.Context, engine cottenMaxStartu
 			cancel()
 		}
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		if err == nil {
 			if c.runtimePhase.Swap(clientPhaseConnected) != clientPhaseConnected {
 				c.logConnectionProgress("connected", 100, "mode", "cottenmax")
 			}
-			return
+			return nil
 		}
 		// A real, confirmed proxy connection can also establish readiness while
 		// this diagnostic is running. Never overwrite it with a stale failure.
 		if c.runtimePhase.Load() == clientPhaseConnected {
-			return
+			return nil
 		}
-		delay := time.Second << min(attempt-1, 3)
+		// Permanent configuration/compatibility failures must surface as a
+		// clear failed state, not an endless connecting retry: an FEC echo
+		// that never arrives, or the authenticated probe stream being reset
+		// three times in a row after authentication succeeded.
+		if errors.Is(err, cottenmax.ErrFECNotConfirmed) {
+			c.log.Warnf("CottenMax %s failed permanently (%v); not retrying. Update the server or disable download FEC and reconnect.", stage, err)
+			return err
+		}
+		if stage == "verifying" && errors.Is(err, cottenmax.ErrStreamReset) {
+			consecutiveResets++
+			if consecutiveResets >= 3 {
+				c.log.Warnf("CottenMax %s failed permanently (%v) after %d resets; not retrying. Check the server build, domain and shared key, or disable download FEC if it is on.", stage, err, consecutiveResets)
+				return err
+			}
+		} else {
+			consecutiveResets = 0
+		}
+		delay := time.Second << min(attempt-1, 5)
 		c.log.Warnf("CottenMax %s failed (%v); retrying in %s. Check the resolver path, server build, domain and shared key if this persists.", stage, err, delay)
 		c.logConnectionProgress("retry", 10, "mode", "cottenmax", "stage", stage, "attempt", attempt, "retry_ms", delay.Milliseconds())
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			return nil
 		case <-timer.C:
 		}
 	}
+	return nil
 }
 
 // DoT encrypts and authenticates the client-to-resolver hop. The resolver is

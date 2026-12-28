@@ -2,6 +2,14 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.26 — 2026-12-28
+
+- CottenMax: a stream reset before OPENED is no longer misreported as download-FEC incompatibility; only a missing FEC echo reports that (typed error). Permanent startup failures (FEC never confirmed, or the authenticated probe stream reset three times in a row) now stop with a clear failed state and actionable message instead of retrying forever; transient failures keep retrying with backoff up to 32s. No silent FEC downgrade.
+- macOS VPN mode: the proxy helper and its sudoers rule now stay installed across disconnects and app restarts, so the administrator password is asked only when the helper is first installed or needs repair (missing, wrong permissions, or content differs from this build — verified before every use). Same allowlisted networksetup commands; no wider permission.
+- Master/Storm: new explicit "Legacy server compatibility" settings toggle (default off) for a server that has not been updated to the encrypted-downstream protocol, which previously made every resolver fail MTU probing with UPLOAD_MTU 0. Enabling it restores the historical key derivation and plaintext replies for that profile only — replies are then unauthenticated, so update the server and turn it off. MTU probe failures now log the specific reason (no-response, response-rejected, wrong type, code/size mismatch).
+
+Contributors: Muse (implementation, at the user's direction without external review for this release).
+
 ## desktop-v1.4.25 — 2026-12-27
 
 - Fresh independent debug of 1.4.24 (Claude Opus 5.6) found 0 critical, 2 high, 12 medium, 23 low; every finding was fixed and individually re-reviewed to GO by Opus 5.6.

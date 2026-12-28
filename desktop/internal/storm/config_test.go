@@ -370,3 +370,15 @@ func TestSettingsImportWarningsOpenDNSDefaultPasswordAndTLSSkip(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderLegacyDownstreamToggle(t *testing.T) {
+	connection := model.ConnectionProfile{ImportType: "masterdns", Domains: []string{"example.com"}, EncryptionMethod: 5, EncryptionKey: "key"}
+	settings := model.DefaultSettingsProfile()
+	if got := RenderClientTOML(connection, settings); !strings.Contains(got, "LEGACY_DOWNSTREAM = false") {
+		t.Fatal("legacy downstream must default off")
+	}
+	settings.LegacyDownstream = true
+	if got := RenderClientTOML(connection, settings); !strings.Contains(got, "LEGACY_DOWNSTREAM = true") {
+		t.Fatal("legacy downstream toggle not rendered")
+	}
+}

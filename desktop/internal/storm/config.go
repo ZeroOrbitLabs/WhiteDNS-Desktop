@@ -262,6 +262,7 @@ func renderStormDNSClientTOML(connection model.ConnectionProfile, settings model
 		linef("DATA_ENCRYPTION_METHOD = %d", method)
 		linef("ENCRYPTION_KEY = \"%s\"", escape(key))
 	}
+	linef("LEGACY_DOWNSTREAM = %t", settings.LegacyDownstream)
 	linef("PROTOCOL_TYPE = \"SOCKS5\"")
 	linef("LISTEN_IP = \"%s\"", escape(settings.ListenIP))
 	linef("LISTEN_PORT = %d", settings.ListenPort)
@@ -339,6 +340,7 @@ func renderMasterDNSClientTOML(connection model.ConnectionProfile, settings mode
 		linef("DATA_ENCRYPTION_METHOD = %d", method)
 		linef("ENCRYPTION_KEY = \"%s\"", escape(key))
 	}
+	linef("LEGACY_DOWNSTREAM = %t", settings.LegacyDownstream)
 	linef("PROTOCOL_TYPE = \"SOCKS5\"")
 	linef("LISTEN_IP = \"%s\"", escape(settings.ListenIP))
 	linef("LISTEN_PORT = %d", settings.ListenPort)

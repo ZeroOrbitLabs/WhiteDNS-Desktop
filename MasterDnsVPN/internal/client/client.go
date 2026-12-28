@@ -252,7 +252,11 @@ func BootstrapLoadedConfig(cfg config.ClientConfig, logPath string) (*Client, er
 		log = logger.New("MasterDnsVPN Client", cfg.LogLevel)
 	}
 
-	codec, err := security.NewCodec(cfg.DataEncryptionMethod, cfg.EncryptionKey)
+	newCodec := security.NewCodec
+	if cfg.LegacyDownstream {
+		newCodec = security.NewLegacyCodec
+	}
+	codec, err := newCodec(cfg.DataEncryptionMethod, cfg.EncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("client codec setup failed: %w", err)
 	}
@@ -327,8 +331,8 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		// DNS Management
 		localDNSCache: dnsCache.New(
 			cfg.LocalDNSCacheMaxRecords,
-			time.Duration(cfg.LocalDNSCacheTTLSeconds * float64(time.Second)),
-			time.Duration(cfg.LocalDNSPendingTimeoutSec * float64(time.Second)),
+			time.Duration(cfg.LocalDNSCacheTTLSeconds*float64(time.Second)),
+			time.Duration(cfg.LocalDNSPendingTimeoutSec*float64(time.Second)),
 		),
 		dnsResponses:           fragmentStore.New[dnsFragmentKey](cfg.EffectiveDNSResponseFragmentStoreCap()),
 		localDNSCachePersist:   cfg.LocalDNSCachePersist,
