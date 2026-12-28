@@ -2,6 +2,12 @@
 
 All notable changes to WhiteDNS Desktop (this fork) are documented here.
 
+## desktop-v1.4.29 — 2026-12-28
+
+- CottenMax verifying reset root-caused and fixed server-side: the fork client sends stream-admission descriptor v2 (expiry + nonce + replay cache), while the production Cotten server still ran the older ac8e86e build that only verifies v1, so it reset the authenticated probe stream before OPENED (`soar: stream reset by peer`). Download FEC was not the cause. The production Cotten server was rebuilt from this fork's engine source and deployed with backup/rollback; config and keys unchanged (key file ownership tightened to the service user, which the new build requires). No client protocol change and no silent downgrade: a CottenMax server must run a build matching this client's admission version, otherwise verifying fails with a bounded, clear error instead of endless retry.
+
+Contributors: Muse (implementation, at the user's direction without external review for this release).
+
 ## desktop-v1.4.28 — 2026-12-28
 
 - StormDNS engine removed completely: profile/settings engine choice, UI, TOML rendering, vendored `StormDNS/` source, vendor pin, build targets, and Storm-only settings fields. Reason: in this fork StormDNS was not a separate engine — it shared the MasterDNS client and protocol — and the official StormDNS server binary is an old plaintext build (87348df) that does not work with the current client without the Legacy server compatibility toggle. Keeping it only added maintenance surface and confusion; MasterDNS covers the same path. Saved StormDNS connection/settings profiles migrate to MasterDNS on load (including the internal listen address and MasterDNS duplication limits), and old `stormdns://` profile links still import as MasterDNS. MasterDNS, CottenDNS, and Soar are unchanged. This release also includes the unpublished 1.4.27 fixes below.

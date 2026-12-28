@@ -2,6 +2,9 @@
 
 All bugs fixed in the ZeroOrbitLabs WhiteDNS Desktop fork, newest first.
 
+## 1.4.29
+- CottenMax verifying `stream reset by peer` root-caused: admission descriptor version mismatch (client v2 vs production server ac8e86e v1), not download FEC. Fixed by rebuilding the production Cotten server from this fork's engine source and deploying it with backup/rollback; config/keys unchanged, key-file ownership tightened to the service user as the new build requires. No client downgrade path added.
+
 ## 1.4.28
 - StormDNS engine removed (not a bug fix, a deliberate removal): it was not a separate engine in this fork — it shared the MasterDNS client and protocol — and the official StormDNS server binary is an old plaintext build that needs the Legacy compatibility toggle with the current client, so keeping it only added maintenance surface and confusion while MasterDNS covers the same path. Saved StormDNS profiles and `stormdns://` links migrate to MasterDNS automatically. Includes the unpublished 1.4.27 fixes below.
 

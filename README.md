@@ -8,6 +8,10 @@ WhiteDNS Desktop is a desktop application for running a local DNS tunneling clie
 
 Official channel: [https://t.me/whitedns](https://t.me/whitedns)
 
+## What's new in desktop-v1.4.29
+
+- **CottenMax verifying reset fixed.** The client sends stream-admission descriptor v2; a Cotten server on the older ac8e86e build only verifies v1 and reset the probe stream before it opened. The production server now runs a build from this fork's engine source. If you run your own CottenMax server, update it to a matching build — the client will not silently downgrade admission or FEC.
+
 ## What's new in desktop-v1.4.28
 
 - **StormDNS engine removed.** In this fork StormDNS was never a separate engine: it shared the MasterDNS client and protocol, and the official StormDNS server binary is an old plaintext build that does not work with the current client without the Legacy compatibility toggle. Keeping it only added maintenance surface and confusion, and MasterDNS covers the same path, so the engine, its vendored source, and its settings are gone. Saved StormDNS connection/settings profiles and old `stormdns://` links migrate to MasterDNS automatically; nothing else changes.
